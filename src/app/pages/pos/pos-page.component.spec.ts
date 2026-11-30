@@ -26,7 +26,11 @@ describe('POS portal page', () => {
     calls = [];
     listFails = null;
     postFails = false;
-    postResult = { ActivationCode: 'ABCD-EFGH', ExpiresAt: '2026-11-30T15:15:00Z', TerminalUUID: 'T2' };
+    postResult = {
+      ActivationCode: 'ABCD-EFGH',
+      ExpiresAt: '2026-11-30T15:15:00Z',
+      TerminalUUID: 'T2',
+    };
     const api = {
       get: async (url: string) => {
         calls.push(['GET', url]);
@@ -128,9 +132,16 @@ describe('POS portal page', () => {
     expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('nope');
   });
 
-  it.each([null, {}, { ActivationCode: 'ABCD-EFGH' }, {
-    ActivationCode: 'ABCD-EFGH', ExpiresAt: '2026-11-30T15:15:00Z', TerminalUUID: 'T3',
-  }])('rejects an incomplete or mismatched activation response', async (response) => {
+  it.each([
+    null,
+    {},
+    { ActivationCode: 'ABCD-EFGH' },
+    {
+      ActivationCode: 'ABCD-EFGH',
+      ExpiresAt: '2026-11-30T15:15:00Z',
+      TerminalUUID: 'T3',
+    },
+  ])('rejects an incomplete or mismatched activation response', async (response) => {
     postResult = response;
     const fixture = TestBed.createComponent(PosPageComponent);
     await fixture.whenStable();

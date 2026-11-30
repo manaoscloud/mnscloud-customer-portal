@@ -70,13 +70,21 @@ type PosActivation = { ActivationCode: string; ExpiresAt: string; TerminalUUID: 
               <li class="terminal">
                 <div class="info">
                   <strong>{{ terminal.terminalName }}</strong>
-                  <span>{{ (terminal.activated ? 'pos.activated' : 'pos.notActivated') | transloco }}</span>
+                  <span>{{
+                    (terminal.activated ? 'pos.activated' : 'pos.notActivated') | transloco
+                  }}</span>
                   @if (terminal.deviceName) {
-                    <span class="detail">{{ 'pos.device' | transloco: { name: terminal.deviceName, platform: terminal.devicePlatform ?? '' } }}</span>
+                    <span class="detail">{{
+                      'pos.device'
+                        | transloco
+                          : { name: terminal.deviceName, platform: terminal.devicePlatform ?? '' }
+                    }}</span>
                   }
-                  <span class="detail">{{ terminal.activeSellerName
-                    ? ('pos.activeSeller' | transloco: { name: terminal.activeSellerName })
-                    : ('pos.noActiveSeller' | transloco) }}</span>
+                  <span class="detail">{{
+                    terminal.activeSellerName
+                      ? ('pos.activeSeller' | transloco: { name: terminal.activeSellerName })
+                      : ('pos.noActiveSeller' | transloco)
+                  }}</span>
                   @if (terminal.cashOpen) {
                     <span class="chip">{{ 'pos.cashOpen' | transloco }}</span>
                   } @else {
@@ -100,9 +108,15 @@ type PosActivation = { ActivationCode: string; ExpiresAt: string; TerminalUUID: 
         <section class="card activation" role="status" aria-live="polite">
           <h2>{{ 'pos.activationTitle' | transloco: { name: activationTerminalName() } }}</h2>
           <p>{{ 'pos.activationOnce' | transloco }}</p>
-          <p><strong class="activation-code">{{ code.ActivationCode }}</strong></p>
-          <p>{{ 'pos.activationExpires' | transloco: { date: (code.ExpiresAt | date: 'short') } }}</p>
-          <button matButton type="button" (click)="dismissActivation()">{{ 'pos.dismiss' | transloco }}</button>
+          <p>
+            <strong class="activation-code">{{ code.ActivationCode }}</strong>
+          </p>
+          <p>
+            {{ 'pos.activationExpires' | transloco: { date: (code.ExpiresAt | date: 'short') } }}
+          </p>
+          <button matButton type="button" (click)="dismissActivation()">
+            {{ 'pos.dismiss' | transloco }}
+          </button>
         </section>
       }
       @if (shops().length > 0) {
