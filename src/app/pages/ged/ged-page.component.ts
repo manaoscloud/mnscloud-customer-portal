@@ -17,6 +17,7 @@ type PublishedDocument = {
   RdcUUID: string; RdcTitle: string; GacName: string; GdsName: string; RdvUUID: string | null;
   RdcIssueDate?: string | null; RdcExpiryDate?: string | null;
   GedAccountGacUUID?: string; GedDossierGdsUUID?: string; RegDocumentTypeRdtUUID?: string | null; RdtName?: string | null; RdvPageCount?: number;
+  signature?: { state: 'sent' | 'completed'; level: 'simple' | 'qualified'; verificationCode: string; completedAt: string | null } | null;
 };
 type Facets = {
   accounts: { GedAccountGacUUID: string; GacName: string }[];
@@ -91,7 +92,12 @@ type DocumentPage = { items: PublishedDocument[]; total: number; limit: number; 
           <article class="card document"><div><h2>{{ document.RdcTitle }}</h2><p>{{ document.GacName }} · {{ document.GdsName }}</p>
             @if (document.RdtName) { <p class="meta">{{ 'ged.type' | transloco }}: {{ document.RdtName }}</p> }
             @if (document.RdcIssueDate) { <p class="meta">{{ 'ged.issued' | transloco }}: {{ document.RdcIssueDate | date: 'shortDate' : 'UTC' }}</p> }
-            @if (document.RdcExpiryDate) { <p class="meta">{{ 'ged.expires' | transloco }}: {{ document.RdcExpiryDate | date: 'shortDate' : 'UTC' }}</p> }</div>
+            @if (document.RdcExpiryDate) { <p class="meta">{{ 'ged.expires' | transloco }}: {{ document.RdcExpiryDate | date: 'shortDate' : 'UTC' }}</p> }
+            @if (document.signature; as signature) {
+              <p class="meta signature"><mat-icon inline>{{ signature.state === 'completed' ? 'verified' : 'pending' }}</mat-icon>
+                @if (signature.state === 'completed') { {{ 'ged.signature.signed' | transloco }} ({{ ('ged.signature.level.' + signature.level) | transloco }}) } @else { {{ 'ged.signature.pending' | transloco }} }
+                · {{ 'ged.signature.code' | transloco }}: <code>{{ signature.verificationCode }}</code></p>
+            }</div>
             <div class="actions">
             @if ((document.RdvPageCount ?? 0) > 0 && document.RdvUUID) {
               <button matButton="outlined" type="button" (click)="view(document)"><mat-icon>visibility</mat-icon>{{ 'ged.view' | transloco }}</button>
