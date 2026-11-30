@@ -1515,5 +1515,6 @@
   "ged.signatures.error.changed": "The document changed since you read it. Open the document again and confirm.",
   "ged.signatures.error.conflict": "This signature was already answered differently.",
   "ged.signatures.error.invalid": "This signature link is no longer valid.",
-  "ged.signatures.error.generic": "Your answer could not be recorded. Try again."
+  "ged.signatures.error.generic": "Your answer could not be recorded. Try again.",
+  "ged.signatures.error.notOpened": "Open the document before signing."
 }

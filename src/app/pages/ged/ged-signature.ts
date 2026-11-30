@@ -23,6 +23,7 @@ export function actionBody(action: 'sign' | 'decline', seenSha256: string | null
 export function signatureErrorKey(error: unknown): string {
   if (!(error instanceof ApiError)) return 'ged.signatures.error.generic';
   if (error.code === 'GED_SIGNATURE_DOCUMENT_CHANGED') return 'ged.signatures.error.changed';
+  if (error.code === 'GED_SIGNATURE_DOCUMENT_NOT_OPENED') return 'ged.signatures.error.notOpened';
   if (error.code === 'GED_SIGNATURE_STATE_CONFLICT') return 'ged.signatures.error.conflict';
   if (error.code === 'GED_SIGNATURE_LINK_INVALID' || error.status === 404) return 'ged.signatures.error.invalid';
   return 'ged.signatures.error.generic';

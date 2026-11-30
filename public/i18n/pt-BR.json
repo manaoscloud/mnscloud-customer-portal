@@ -1515,5 +1515,6 @@
   "ged.signatures.error.changed": "O documento foi alterado desde a leitura. Abra o documento novamente e confirme.",
   "ged.signatures.error.conflict": "Esta assinatura já foi respondida de outra forma.",
   "ged.signatures.error.invalid": "Este link de assinatura não é mais válido.",
-  "ged.signatures.error.generic": "Não foi possível registrar sua resposta. Tente novamente."
+  "ged.signatures.error.generic": "Não foi possível registrar sua resposta. Tente novamente.",
+  "ged.signatures.error.notOpened": "Abra o documento antes de assinar."
 }

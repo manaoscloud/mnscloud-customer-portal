@@ -27,6 +27,7 @@ describe('signatureErrorKey', () => {
   it('maps the API codes', () => {
     expect(signatureErrorKey(new ApiError('x', 409, 'GED_SIGNATURE_DOCUMENT_CHANGED'))).toBe('ged.signatures.error.changed');
     expect(signatureErrorKey(new ApiError('x', 409, 'GED_SIGNATURE_STATE_CONFLICT'))).toBe('ged.signatures.error.conflict');
+    expect(signatureErrorKey(new ApiError('x', 409, 'GED_SIGNATURE_DOCUMENT_NOT_OPENED'))).toBe('ged.signatures.error.notOpened');
     expect(signatureErrorKey(new ApiError('x', 404))).toBe('ged.signatures.error.invalid');
     expect(signatureErrorKey(new ApiError('x', 400, 'GED_SIGNATURE_LINK_INVALID'))).toBe('ged.signatures.error.invalid');
     expect(signatureErrorKey(new ApiError('x', 500))).toBe('ged.signatures.error.generic');
