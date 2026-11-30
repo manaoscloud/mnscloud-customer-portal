@@ -42,3 +42,9 @@ export function signerStateKey(state: string | null | undefined): string {
   const value = String(state ?? '').toLowerCase();
   return ['signed', 'declined', 'viewed'].includes(value) ? `ged.signatures.signer.${value}` : 'ged.signatures.signer.pending';
 }
+
+/** Safe PDF file name from the document title. */
+export function signatureFileName(title: string): string {
+  const base = (title || '').normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'document';
+  return `${base}.pdf`;
+}

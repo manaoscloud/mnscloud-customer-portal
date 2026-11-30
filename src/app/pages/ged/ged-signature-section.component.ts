@@ -5,7 +5,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { ApiService } from '../../services/api.service';
-import { PendingSignature, signerStateKey } from './ged-signature';
+import { PendingSignature, sha256Hex, signatureFileName, signerStateKey } from './ged-signature';
 import { GedSignatureDialogComponent, GedSignatureDialogResult } from './ged-signature-dialog.component';
 import { unwrap } from './ged-upload';
 
@@ -27,12 +27,13 @@ import { unwrap } from './ged-upload';
                 @if (item.GsrMessage) { <p class="meta">{{ item.GsrMessage }}</p> }
                 @if (item.GsrDueDate) { <p class="meta">{{ 'ged.signatures.due' | transloco }}: {{ item.GsrDueDate | date: 'shortDate' : 'UTC' }}</p> }
                 @if (item.GsgTokenExpiresAt) { <p class="meta">{{ 'ged.signatures.expires' | transloco }}: {{ item.GsgTokenExpiresAt | date: 'short' }}</p> }
+                @if (!hashes()[item.GsgUUID]) { <p class="meta">{{ 'ged.signatures.error.notOpened' | transloco }}</p> }
                 @for (signer of item.signers ?? []; track $index) {
                   <p class="meta">{{ signer.name }}: {{ signerStateKey(signer.state) | transloco }}</p>
                 }</div>
               <div class="actions">
                 <button matButton="outlined" type="button" (click)="view(item)" [disabled]="viewing() !== null"><mat-icon>visibility</mat-icon>{{ 'ged.signatures.view' | transloco }}</button>
-                <button matButton="filled" type="button" (click)="act(item, 'sign')"><mat-icon>draw</mat-icon>{{ 'ged.signatures.sign' | transloco }}</button>
+                <button matButton="filled" type="button" (click)="act(item, 'sign')" [disabled]="!hashes()[item.GsgUUID]"><mat-icon>draw</mat-icon>{{ 'ged.signatures.sign' | transloco }}</button>
                 <button matButton type="button" (click)="act(item, 'decline')">{{ 'ged.signatures.decline' | transloco }}</button>
               </div>
             </article>
@@ -58,6 +59,8 @@ export class GedSignatureSectionComponent {
   readonly resultKey = signal<string | null>(null);
   readonly viewError = signal(false);
   readonly viewing = signal<string | null>(null);
+  /** SHA-256 of the bytes each signer opened with "Ver documento"; signing needs it. */
+  readonly hashes = signal<Record<string, string>>({});
   readonly signerStateKey = signerStateKey;
 
   constructor() { void this.load(); }
@@ -74,14 +77,17 @@ export class GedSignatureSectionComponent {
     this.viewing.set(item.GsgUUID); this.viewError.set(false);
     try {
       const blob = await this.api.getBlob(`customer-portal/ged/signatures/${encodeURIComponent(item.GsgUUID)}/document`);
+      const hash = await sha256Hex(blob);
+      this.hashes.update((current) => ({ ...current, [item.GsgUUID]: hash }));
       const url = URL.createObjectURL(blob);
-      window.open(url, '_blank', 'noopener');
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      const link = window.document.createElement('a');
+      link.href = url; link.download = signatureFileName(item.RdcTitle); link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch { this.viewError.set(true); }
     finally { this.viewing.set(null); }
   }
   act(item: PendingSignature, action: 'sign' | 'decline') {
-    this.dialog.open(GedSignatureDialogComponent, { width: '520px', maxWidth: '95vw', autoFocus: 'dialog', data: { item, action } })
+    this.dialog.open(GedSignatureDialogComponent, { width: '520px', maxWidth: '95vw', autoFocus: 'dialog', data: { item, action, seenSha256: this.hashes()[item.GsgUUID] ?? null } })
       .afterClosed().subscribe((result?: GedSignatureDialogResult) => {
         if (!result) return;
         this.resultKey.set(result.resultKey);

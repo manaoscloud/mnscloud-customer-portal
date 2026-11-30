@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
@@ -7,10 +7,10 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { ApiService } from '../../services/api.service';
-import { PendingSignature, actionBody, sha256Hex, signatureErrorKey, signatureResultKey } from './ged-signature';
+import { PendingSignature, actionBody, signatureErrorKey, signatureResultKey } from './ged-signature';
 import { unwrap } from './ged-upload';
 
-export type GedSignatureDialogData = { item: PendingSignature; action: 'sign' | 'decline' };
+export type GedSignatureDialogData = { item: PendingSignature; action: 'sign' | 'decline'; seenSha256?: string | null };
 export type GedSignatureDialogResult = { resultKey: string };
 
 @Component({
@@ -50,14 +50,18 @@ export class GedSignatureDialogComponent {
   agreed = false;
   reason = '';
 
+  constructor() {
+    effect(() => this.ref.disableClose = this.busy());
+  }
+
   async confirm() {
     if (this.busy() || (this.data.action === 'sign' && !this.agreed)) return;
     this.busy.set(true); this.error.set(null);
     const base = `customer-portal/ged/signatures/${encodeURIComponent(this.data.item.GsgUUID)}`;
     try {
-      let seen: string | null = null;
-      // The hash is of the bytes this customer downloads now, so it proves what was read.
-      if (this.data.action === 'sign') seen = await sha256Hex(await this.api.getBlob(`${base}/document`));
+      // The hash was computed from the bytes the customer opened ("Ver documento"); the dialog never downloads.
+      const seen = this.data.action === 'sign' ? (this.data.seenSha256 ?? null) : null;
+      if (this.data.action === 'sign' && !seen) { this.error.set('ged.signatures.error.notOpened'); return; }
       const body = unwrap<{ state?: string }>(await this.api.post(`${base}/action`, actionBody(this.data.action, seen, this.reason)));
       this.ref.close({ resultKey: signatureResultKey(body?.state) });
     } catch (error) { this.error.set(signatureErrorKey(error)); }

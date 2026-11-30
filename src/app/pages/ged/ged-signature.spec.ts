@@ -3,7 +3,7 @@ import { Injector, runInInjectionContext } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
 import { of } from 'rxjs';
 import { ApiError, ApiService } from '../../services/api.service';
-import { actionBody, sha256Hex, signatureErrorKey, signatureResultKey, signerStateKey } from './ged-signature';
+import { actionBody, sha256Hex, signatureErrorKey, signatureFileName, signatureResultKey, signerStateKey } from './ged-signature';
 import { GedSignatureSectionComponent } from './ged-signature-section.component';
 
 describe('sha256Hex', () => {
@@ -46,12 +46,19 @@ describe('result and signer keys', () => {
   });
 });
 
+describe('signatureFileName', () => {
+  it('is a safe pdf name', () => {
+    expect(signatureFileName('a/b:c')).toBe('a b c.pdf');
+    expect(signatureFileName('  ')).toBe('document.pdf');
+  });
+});
+
 describe('GedSignatureSectionComponent', () => {
-  function create(get: () => Promise<unknown>) {
+  function create(get: () => Promise<unknown>, getBlob: () => Promise<Blob> = async () => new Blob(['abc'])) {
     const close = vi.fn();
     const open = vi.fn(() => ({ afterClosed: () => of({ resultKey: 'ged.signatures.result.completed' }) }));
     const injector = Injector.create({ providers: [
-      { provide: ApiService, useValue: { get, getBlob: vi.fn() } },
+      { provide: ApiService, useValue: { get, getBlob } },
       { provide: MatDialog, useValue: { open, close } },
     ] });
     return { component: runInInjectionContext(injector, () => new GedSignatureSectionComponent()), open };
@@ -80,5 +87,18 @@ describe('GedSignatureSectionComponent', () => {
     expect(component.resultKey()).toBe('ged.signatures.result.completed');
     expect(changed).toHaveBeenCalled();
     await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  });
+
+  it('stores the hash of the opened bytes and passes it to the sign dialog', async () => {
+    URL.createObjectURL = vi.fn(() => 'blob:1');
+    URL.revokeObjectURL = vi.fn();
+    const get = vi.fn(async () => ({ data: { items: [] } }));
+    const { component, open } = create(get);
+    const item = { GsgUUID: 'g', GsrUUID: 'r', RdcTitle: 'T' };
+    expect(component.hashes()['g']).toBeUndefined();
+    await component.view(item);
+    expect(component.hashes()['g']).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    component.act(item, 'sign');
+    expect(open).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ data: expect.objectContaining({ seenSha256: component.hashes()['g'] }) }));
   });
 });
