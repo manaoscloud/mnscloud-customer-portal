@@ -11,6 +11,7 @@ import { TranslocoPipe } from '@jsverse/transloco';
 import { ApiService } from '../../services/api.service';
 import type { ApiEnvelope } from '../../models/session.model';
 import { GedViewerComponent } from './ged-viewer.component';
+import { GedUploadSectionComponent } from './ged-upload-section.component';
 
 type PublishedDocument = {
   RdcUUID: string; RdcTitle: string; GacName: string; GdsName: string; RdvUUID: string | null;
@@ -45,11 +46,12 @@ type DocumentPage = { items: PublishedDocument[]; total: number; limit: number; 
 
 @Component({
   selector: 'mcp-ged-page',
-  imports: [DatePipe, FormsModule, MatButtonModule, MatIconModule, MatFormFieldModule, MatInputModule, MatSelectModule, TranslocoPipe],
+  imports: [DatePipe, FormsModule, MatButtonModule, MatIconModule, MatFormFieldModule, MatInputModule, MatSelectModule, TranslocoPipe, GedUploadSectionComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="page">
       <header class="page-header"><div><h1>{{ 'ged.title' | transloco }}</h1><p>{{ 'ged.description' | transloco }}</p></div></header>
+      <mcp-ged-upload-section />
       <form class="search" (ngSubmit)="load(0)">
         <mat-form-field><mat-label>{{ 'ged.search' | transloco }}</mat-label><input matInput name="search" [(ngModel)]="search" maxlength="200" /></mat-form-field>
         <button matButton="filled" type="submit" [disabled]="loading()">{{ 'ged.search' | transloco }}</button>
