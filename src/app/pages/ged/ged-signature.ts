@@ -31,7 +31,7 @@ export function signatureErrorKey(error: unknown): string {
 /** Key of the success text for the request state returned by the API. */
 export function signatureResultKey(state: string | null | undefined): string {
   const value = String(state ?? '').toLowerCase();
-  if (value === 'completed') return 'ged.signatures.result.completed';
+  if (value === 'completed' || value === 'signed') return 'ged.signatures.result.completed';
   if (value === 'cancelled' || value === 'canceled' || value === 'declined') return 'ged.signatures.result.declined';
   return 'ged.signatures.result.sent';
 }

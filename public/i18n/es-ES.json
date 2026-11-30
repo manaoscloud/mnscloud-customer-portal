@@ -1509,7 +1509,7 @@
   "ged.signatures.signer.viewed": "Visualizó",
   "ged.signatures.signer.signed": "Firmó",
   "ged.signatures.signer.declined": "Rechazó",
-  "ged.signatures.result.completed": "Documento firmado: la solicitud fue completada.",
+  "ged.signatures.result.completed": "Documento firmado por todos; la copia firmada aparecerá en sus documentos.",
   "ged.signatures.result.sent": "Firma registrada. Esperando a los demás firmantes.",
   "ged.signatures.result.declined": "Firma rechazada: la solicitud fue cancelada.",
   "ged.signatures.error.changed": "El documento cambió desde la lectura. Ábralo de nuevo y confirme.",

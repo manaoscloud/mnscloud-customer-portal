@@ -37,6 +37,7 @@ describe('signatureErrorKey', () => {
 describe('result and signer keys', () => {
   it('maps request and signer states', () => {
     expect(signatureResultKey('completed')).toBe('ged.signatures.result.completed');
+    expect(signatureResultKey('signed')).toBe('ged.signatures.result.completed');
     expect(signatureResultKey('cancelled')).toBe('ged.signatures.result.declined');
     expect(signatureResultKey('sent')).toBe('ged.signatures.result.sent');
     expect(signerStateKey('signed')).toBe('ged.signatures.signer.signed');

@@ -1509,7 +1509,7 @@
   "ged.signatures.signer.viewed": "Viewed",
   "ged.signatures.signer.signed": "Signed",
   "ged.signatures.signer.declined": "Declined",
-  "ged.signatures.result.completed": "Document signed: the request is complete.",
+  "ged.signatures.result.completed": "Document signed by everyone; the signed copy will appear in your documents.",
   "ged.signatures.result.sent": "Signature recorded. Waiting for the other signers.",
   "ged.signatures.result.declined": "Signature declined: the request was cancelled.",
   "ged.signatures.error.changed": "The document changed since you read it. Open the document again and confirm.",
