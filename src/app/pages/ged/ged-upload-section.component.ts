@@ -16,10 +16,13 @@ import {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (options(); as opts) {
+      @if (opts.accounts.length > 0 || requests().length > 0 || submissions().length > 0) {
       <section class="upload" [attr.aria-label]="'ged.upload.title' | transloco">
         <div class="head">
           <h2>{{ 'ged.upload.sectionTitle' | transloco }}</h2>
-          <button matButton="filled" type="button" (click)="open()"><mat-icon>upload_file</mat-icon>{{ 'ged.upload.title' | transloco }}</button>
+          @if (opts.accounts.length > 0) {
+            <button matButton="filled" type="button" (click)="open()"><mat-icon>upload_file</mat-icon>{{ 'ged.upload.title' | transloco }}</button>
+          }
         </div>
         @if (requests().length > 0) {
           <h3>{{ 'ged.requests.title' | transloco }}</h3>
@@ -53,6 +56,7 @@ import {
           }
         </div>
       </section>
+      }
     }
   `,
   styles: [`
