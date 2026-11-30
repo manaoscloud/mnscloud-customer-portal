@@ -1,18 +1,38 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
+import { MatSelectModule } from '@angular/material/select';
+import { MatDialog } from '@angular/material/dialog';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { ApiService } from '../../services/api.service';
 import type { ApiEnvelope } from '../../models/session.model';
+import { GedViewerComponent } from './ged-viewer.component';
 
 type PublishedDocument = {
   RdcUUID: string; RdcTitle: string; GacName: string; GdsName: string; RdvUUID: string | null;
   RdcIssueDate?: string | null; RdcExpiryDate?: string | null;
+  GedAccountGacUUID?: string; GedDossierGdsUUID?: string; RegDocumentTypeRdtUUID?: string | null; RdtName?: string | null; RdvPageCount?: number;
 };
+type Facets = {
+  accounts: { GedAccountGacUUID: string; GacName: string }[];
+  dossiers: { GedDossierGdsUUID: string; GdsName: string; GedAccountGacUUID: string }[];
+  types: { RegDocumentTypeRdtUUID: string; RdtName: string }[];
+};
+export type GedFilters = { search: string; accountUUID: string; dossierUUID: string; typeUUID: string; from: string; to: string; sort: 'title' | 'recent' };
+
+/** Builds the list query; empty selections send no parameter. */
+export function buildQuery(filters: GedFilters, offset: number, limit = 20): URLSearchParams {
+  const query = new URLSearchParams();
+  const entries: [string, string][] = [['search', filters.search.trim()], ['accountUUID', filters.accountUUID], ['dossierUUID', filters.dossierUUID],
+    ['typeUUID', filters.typeUUID], ['from', filters.from], ['to', filters.to], ['sort', filters.sort]];
+  for (const [key, value] of entries) if (value) query.set(key, value);
+  query.set('limit', String(limit)); query.set('offset', String(offset));
+  return query;
+}
 
 const EXTENSIONS: Record<string, string> = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg' };
 
@@ -25,7 +45,7 @@ type DocumentPage = { items: PublishedDocument[]; total: number; limit: number; 
 
 @Component({
   selector: 'mcp-ged-page',
-  imports: [DatePipe, FormsModule, MatButtonModule, MatIconModule, MatFormFieldModule, MatInputModule, TranslocoPipe],
+  imports: [DatePipe, FormsModule, MatButtonModule, MatIconModule, MatFormFieldModule, MatInputModule, MatSelectModule, TranslocoPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="page">
@@ -34,6 +54,32 @@ type DocumentPage = { items: PublishedDocument[]; total: number; limit: number; 
         <mat-form-field><mat-label>{{ 'ged.search' | transloco }}</mat-label><input matInput name="search" [(ngModel)]="search" maxlength="200" /></mat-form-field>
         <button matButton="filled" type="submit" [disabled]="loading()">{{ 'ged.search' | transloco }}</button>
       </form>
+      <div class="filters">
+        <mat-form-field><mat-label>{{ 'ged.filter.account' | transloco }}</mat-label>
+          <mat-select [value]="accountUUID()" (valueChange)="setAccount($event)">
+            <mat-option value="">{{ 'ged.filter.all' | transloco }}</mat-option>
+            @for (item of facets().accounts; track item.GedAccountGacUUID) { <mat-option [value]="item.GedAccountGacUUID">{{ item.GacName }}</mat-option> }
+          </mat-select></mat-form-field>
+        <mat-form-field><mat-label>{{ 'ged.filter.dossier' | transloco }}</mat-label>
+          <mat-select [value]="dossierUUID()" (valueChange)="setFilter('dossierUUID', $event)">
+            <mat-option value="">{{ 'ged.filter.all' | transloco }}</mat-option>
+            @for (item of dossierOptions(); track item.GedDossierGdsUUID) { <mat-option [value]="item.GedDossierGdsUUID">{{ item.GdsName }}</mat-option> }
+          </mat-select></mat-form-field>
+        <mat-form-field><mat-label>{{ 'ged.filter.type' | transloco }}</mat-label>
+          <mat-select [value]="typeUUID()" (valueChange)="setFilter('typeUUID', $event)">
+            <mat-option value="">{{ 'ged.filter.all' | transloco }}</mat-option>
+            @for (item of facets().types; track item.RegDocumentTypeRdtUUID) { <mat-option [value]="item.RegDocumentTypeRdtUUID">{{ item.RdtName }}</mat-option> }
+          </mat-select></mat-form-field>
+        <mat-form-field><mat-label>{{ 'ged.filter.from' | transloco }}</mat-label>
+          <input matInput type="date" [value]="from()" (change)="setFilter('from', $any($event.target).value)" /></mat-form-field>
+        <mat-form-field><mat-label>{{ 'ged.filter.to' | transloco }}</mat-label>
+          <input matInput type="date" [value]="to()" (change)="setFilter('to', $any($event.target).value)" /></mat-form-field>
+        <mat-form-field><mat-label>{{ 'ged.filter.sort' | transloco }}</mat-label>
+          <mat-select [value]="sort()" (valueChange)="setFilter('sort', $event)">
+            <mat-option value="title">{{ 'ged.filter.sortTitle' | transloco }}</mat-option>
+            <mat-option value="recent">{{ 'ged.filter.sortRecent' | transloco }}</mat-option>
+          </mat-select></mat-form-field>
+      </div>
       @if (error()) { <p class="card" role="alert">{{ 'ged.error' | transloco }}</p> }
       @if (downloadError()) { <p class="card" role="alert">{{ 'ged.downloadError' | transloco }}</p> }
       @if (loading()) { <p role="status">{{ 'ged.loading' | transloco }}</p> }
@@ -41,11 +87,16 @@ type DocumentPage = { items: PublishedDocument[]; total: number; limit: number; 
       <div class="documents">
         @for (document of documents(); track document.RdcUUID) {
           <article class="card document"><div><h2>{{ document.RdcTitle }}</h2><p>{{ document.GacName }} · {{ document.GdsName }}</p>
+            @if (document.RdtName) { <p class="meta">{{ 'ged.type' | transloco }}: {{ document.RdtName }}</p> }
             @if (document.RdcIssueDate) { <p class="meta">{{ 'ged.issued' | transloco }}: {{ document.RdcIssueDate | date: 'shortDate' : 'UTC' }}</p> }
             @if (document.RdcExpiryDate) { <p class="meta">{{ 'ged.expires' | transloco }}: {{ document.RdcExpiryDate | date: 'shortDate' : 'UTC' }}</p> }</div>
+            <div class="actions">
+            @if ((document.RdvPageCount ?? 0) > 0 && document.RdvUUID) {
+              <button matButton="outlined" type="button" (click)="view(document)"><mat-icon>visibility</mat-icon>{{ 'ged.view' | transloco }}</button>
+            }
             <button matButton="outlined" type="button" (click)="download(document)" [disabled]="!document.RdvUUID || downloading() !== null">
               <mat-icon>download</mat-icon>{{ 'ged.download' | transloco }}
-            </button>
+            </button></div>
           </article>
         }
       </div>
@@ -58,6 +109,8 @@ type DocumentPage = { items: PublishedDocument[]; total: number; limit: number; 
   styles: [`
     .search, .pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
     .search mat-form-field { flex: 1; min-width: 180px; }
+    .filters { display: flex; flex-wrap: wrap; gap: 12px; } .filters mat-form-field { flex: 1 1 180px; min-width: 160px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
     .documents { display: grid; gap: 16px; }
     .document { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 20px; }
     .document > div { min-width: 0; flex: 1 1 220px; overflow-wrap: anywhere; }
@@ -73,14 +126,39 @@ export class GedPageComponent {
   readonly downloading = signal<string | null>(null);
   readonly total = signal(0);
   readonly offset = signal(0);
+  readonly facets = signal<Facets>({ accounts: [], dossiers: [], types: [] });
+  readonly accountUUID = signal(''); readonly dossierUUID = signal(''); readonly typeUUID = signal('');
+  readonly from = signal(''); readonly to = signal(''); readonly sort = signal<'title' | 'recent'>('title');
+  readonly dossierOptions = computed(() => this.facets().dossiers.filter((d) => !this.accountUUID() || d.GedAccountGacUUID === this.accountUUID()));
+  private readonly dialog = inject(MatDialog);
   search = '';
   private request = 0;
-  constructor() { void this.load(0); }
+  constructor() { void this.loadFacets(); void this.load(0); }
+  async loadFacets() {
+    try { this.facets.set((await this.api.get<ApiEnvelope<Facets>>('customer-portal/ged/facets')).data); } catch { /* filters stay empty; the list still works */ }
+  }
+  setAccount(value: string) {
+    this.accountUUID.set(value);
+    if (this.dossierUUID() && !this.dossierOptions().some((d) => d.GedDossierGdsUUID === this.dossierUUID())) this.dossierUUID.set('');
+    return this.load(0);
+  }
+  setFilter(key: 'dossierUUID' | 'typeUUID' | 'from' | 'to' | 'sort', value: string) {
+    if (key === 'sort') this.sort.set(value === 'recent' ? 'recent' : 'title'); else this[key].set(value ?? '');
+    return this.load(0);
+  }
+  filters(): GedFilters {
+    return { search: this.search, accountUUID: this.accountUUID(), dossierUUID: this.dossierUUID(), typeUUID: this.typeUUID(), from: this.from(), to: this.to(), sort: this.sort() };
+  }
+  view(document: PublishedDocument) {
+    if (!document.RdvUUID) return;
+    this.dialog.open(GedViewerComponent, { width: '900px', maxWidth: '95vw', autoFocus: 'dialog',
+      data: { documentUUID: document.RdcUUID, versionUUID: document.RdvUUID, title: document.RdcTitle, pageCount: Math.min(document.RdvPageCount ?? 0, 20) } });
+  }
   async load(offset: number) {
     const request = ++this.request;
     this.loading.set(true); this.error.set(false); this.documents.set([]);
     try {
-      const query = new URLSearchParams({ search: this.search, limit: '20', offset: String(offset) });
+      const query = buildQuery(this.filters(), offset);
       const response = await this.api.get<ApiEnvelope<DocumentPage>>(`customer-portal/ged/documents?${query}`);
       if (request !== this.request) return;
       this.documents.set(response.data.items); this.total.set(response.data.total); this.offset.set(offset);
