@@ -51,7 +51,11 @@ export class GedViewerComponent implements OnDestroy {
 
   constructor() { void this.show(1); }
 
-  go(target: number) { return this.show(clampPage(target, this.data.pageCount)); }
+  go(target: number) {
+    const page = clampPage(target, this.data.pageCount);
+    // Past the first or last page nothing changes: do not download the same page again.
+    return page === this.page() ? Promise.resolve() : this.show(page);
+  }
 
   @HostListener('document:keydown', ['$event'])
   onKey(event: KeyboardEvent) {
