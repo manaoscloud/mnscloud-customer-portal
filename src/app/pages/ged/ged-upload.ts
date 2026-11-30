@@ -64,6 +64,8 @@ export function uploadErrorKey(error: unknown): string {
     case 400: return 'ged.upload.error.type';
     case 422: return 'ged.upload.error.rejected';
     case 403: return 'ged.upload.error.forbidden';
+    case 429: return 'ged.upload.error.limit';
+    case 409: return 'ged.upload.error.retry';
     default: return 'ged.upload.error.generic';
   }
 }

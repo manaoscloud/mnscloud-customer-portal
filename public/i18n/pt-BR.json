@@ -1471,6 +1471,8 @@
   "ged.upload.error.size": "O arquivo excede o limite de 10 MB.",
   "ged.upload.error.rejected": "O arquivo foi recusado pela verificação de segurança. Envie outro arquivo.",
   "ged.upload.error.forbidden": "O envio de documentos não está disponível para você.",
+  "ged.upload.error.limit": "Muitos documentos aguardando análise ou enviados hoje. Tente novamente mais tarde.",
+  "ged.upload.error.retry": "Este envio não pode mais ser retomado. Envie o documento de novo.",
   "ged.upload.error.generic": "Não foi possível enviar o documento. Tente novamente.",
   "ged.requests.title": "Pedidos de documentos",
   "ged.requests.due": "Prazo",
