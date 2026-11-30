@@ -35,6 +35,11 @@ export class ApiService {
     return this.request<T>('POST', endpoint, body);
   }
 
+  /** Multipart upload: the browser sets the content type and boundary. */
+  async postForm<T>(endpoint: string, form: FormData): Promise<T> {
+    return this.request<T>('POST', endpoint, form);
+  }
+
   async put<T>(endpoint: string, body?: unknown): Promise<T> {
     return this.request<T>('PUT', endpoint, body);
   }
@@ -53,10 +58,10 @@ export class ApiService {
     const response = await fetch(`${this.runtime.apiBaseUrl}/${endpoint.replace(/^\/+/, '')}`, {
       method,
       headers: {
-        'Content-Type': 'application/json',
+        ...(body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
     });
 
     if (response.ok && binary) return (await response.blob()) as T;
