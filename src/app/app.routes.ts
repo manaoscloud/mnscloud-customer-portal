@@ -145,6 +145,13 @@ export const routes: Routes = [
           import('./pages/oauth/consent-page.component').then((m) => m.ConsentPageComponent),
       },
       {
+        path: 'mcp/proposals/:uuid',
+        loadComponent: () =>
+          import('./pages/mcp-proposals/mcp-proposal-page.component').then(
+            (m) => m.McpProposalPageComponent,
+          ),
+      },
+      {
         path: 'connected-apps',
         loadComponent: () =>
           import('./pages/connected-apps/connected-apps-page.component').then(

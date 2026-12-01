@@ -97,7 +97,7 @@ describe('ConsentPageComponent', () => {
     fixture.detectChanges();
 
     expect(decideConsent).toHaveBeenCalledTimes(1);
-    expect(decideConsent).toHaveBeenCalledWith(token, true);
+    expect(decideConsent).toHaveBeenCalledWith(token, true, false);
     expect(fixture.componentInstance.submitting()).toBe(true);
 
     resolveDecision({ redirectUrl: 'https://assistant.example.com/callback?code=xyz' });
@@ -125,7 +125,7 @@ describe('ConsentPageComponent', () => {
 
     await fixture.componentInstance.decide(false);
 
-    expect(decideConsent).toHaveBeenCalledWith(token, false);
+    expect(decideConsent).toHaveBeenCalledWith(token, false, false);
     expect(navigateTo).toHaveBeenCalledWith(
       'https://assistant.example.com/callback?error=access_denied',
     );
@@ -212,5 +212,113 @@ describe('ConsentPageComponent', () => {
 
     expect(navigateTo).not.toHaveBeenCalled();
     expect((fixture.nativeElement as HTMLElement).textContent).toContain(en['oauth.consent.failed']);
+  });
+
+  it('hides the mcp:write checkbox when allowWrite is explicitly false', async () => {
+    setup('no-write.token');
+    getConsentRequest.mockResolvedValue({ ...CONSENT_DATA, allowWrite: false });
+
+    const fixture = TestBed.createComponent(ConsentPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('input[type="checkbox"], mat-checkbox, mat-slide-toggle')).toBeNull();
+  });
+
+  it('shows an optional unchecked mcp:write checkbox when allowWrite is true and submits write: false by default', async () => {
+    const token = 'allow-write.default-off';
+    setup(token);
+    getConsentRequest.mockResolvedValue({ ...CONSENT_DATA, allowWrite: true });
+
+    const fixture = TestBed.createComponent(ConsentPageComponent);
+    const navigateTo = vi.fn();
+    fixture.componentInstance.navigateTo = navigateTo;
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const checkbox = el.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
+    expect(checkbox).not.toBeNull();
+    expect(checkbox?.checked).toBe(false);
+    expect(el.textContent).toContain(en['oauth.consent.allowWrite']);
+    expect(el.textContent).toContain(en['oauth.consent.allowWriteHint']);
+
+    await fixture.componentInstance.decide(true);
+
+    expect(decideConsent).toHaveBeenCalledWith(token, true, false);
+    expect(navigateTo).toHaveBeenCalled();
+  });
+
+  it('sends write: true when allowWrite is true and the user checks mcp:write before approving', async () => {
+    const token = 'allow-write.checked';
+    setup(token);
+    getConsentRequest.mockResolvedValue({ ...CONSENT_DATA, allowWrite: true });
+
+    const fixture = TestBed.createComponent(ConsentPageComponent);
+    const navigateTo = vi.fn();
+    fixture.componentInstance.navigateTo = navigateTo;
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const checkbox = el.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    checkbox.click();
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.writeEnabled()).toBe(true);
+    expect(el.querySelector('.scopes')?.textContent).toContain('mcp:write');
+
+    await fixture.componentInstance.decide(true);
+
+    expect(decideConsent).toHaveBeenCalledWith(token, true, true);
+    expect(navigateTo).toHaveBeenCalled();
+  });
+
+  it('sends write: false on deny even if the mcp:write checkbox was checked', async () => {
+    const token = 'allow-write.deny';
+    setup(token);
+    getConsentRequest.mockResolvedValue({ ...CONSENT_DATA, allowWrite: true });
+    decideConsent.mockResolvedValue({
+      redirectUrl: 'https://assistant.example.com/callback?error=access_denied',
+    });
+
+    const fixture = TestBed.createComponent(ConsentPageComponent);
+    fixture.componentInstance.navigateTo = vi.fn();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const checkbox = (fixture.nativeElement as HTMLElement).querySelector(
+      'input[type="checkbox"]',
+    ) as HTMLInputElement;
+    checkbox.click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.writeEnabled()).toBe(true);
+
+    await fixture.componentInstance.decide(false);
+
+    expect(decideConsent).toHaveBeenCalledWith(token, false, false);
+  });
+
+  it('resets the mcp:write toggle when a new consent request loads', async () => {
+    setup('first.token');
+    getConsentRequest.mockResolvedValue({ ...CONSENT_DATA, allowWrite: true });
+
+    const fixture = TestBed.createComponent(ConsentPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    fixture.componentInstance.writeEnabled.set(true);
+    queryParams$.next(convertToParamMap({ request: 'second.token' }));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.writeEnabled()).toBe(false);
   });
 });

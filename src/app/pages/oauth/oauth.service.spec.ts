@@ -53,7 +53,7 @@ describe('OauthService', () => {
     );
   });
 
-  it('submits explicit approve/deny consent decision without write escalation', async () => {
+  it('submits explicit approve/deny consent decision with write defaulting to false', async () => {
     apiPost.mockResolvedValueOnce({
       status: 'success',
       message: 'ok',
@@ -67,6 +67,25 @@ describe('OauthService', () => {
     expect(apiPost).toHaveBeenCalledWith('customer-portal/oauth/consent', {
       request: 'opaque.token',
       approve: true,
+      write: false,
+    });
+  });
+
+  it('submits write: true when explicitly approved with write consent', async () => {
+    apiPost.mockResolvedValueOnce({
+      status: 'success',
+      message: 'ok',
+      duration: '1 ms',
+      data: { redirectUrl: 'https://client.example.com/cb?code=write-1' },
+    });
+
+    const result = await service.decideConsent('opaque.token', true, true);
+
+    expect(result).toEqual({ redirectUrl: 'https://client.example.com/cb?code=write-1' });
+    expect(apiPost).toHaveBeenCalledWith('customer-portal/oauth/consent', {
+      request: 'opaque.token',
+      approve: true,
+      write: true,
     });
   });
 

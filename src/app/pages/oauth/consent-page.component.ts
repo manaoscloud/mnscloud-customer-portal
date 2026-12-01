@@ -1,7 +1,15 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  DestroyRef,
+  inject,
+  signal,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
+import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatIconModule } from '@angular/material/icon';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { ApiError } from '../../services/api.service';
@@ -22,7 +30,7 @@ export function safeOauthRedirectUrl(value: unknown): string | null {
 
 @Component({
   selector: 'mcp-oauth-consent-page',
-  imports: [MatButtonModule, MatIconModule, TranslocoPipe],
+  imports: [MatButtonModule, MatCheckboxModule, MatIconModule, TranslocoPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="page consent-page">
@@ -72,11 +80,24 @@ export function safeOauthRedirectUrl(value: unknown): string | null {
             <mat-icon>visibility</mat-icon>
             <div>
               <p>{{ 'oauth.consent.readOnly' | transloco }}</p>
-              @if (consent.scopes.length > 0) {
-                <p class="scopes"><code>{{ consent.scopes.join(' ') }}</code></p>
+              @if (displayedScopes().length > 0) {
+                <p class="scopes"><code>{{ displayedScopes().join(' ') }}</code></p>
               }
             </div>
           </div>
+
+          @if (consent.allowWrite === true) {
+            <div class="write-option">
+              <mat-checkbox
+                [checked]="writeEnabled()"
+                [disabled]="submitting() || submitted()"
+                (change)="writeEnabled.set($event.checked)"
+              >
+                {{ 'oauth.consent.allowWrite' | transloco }}
+              </mat-checkbox>
+              <p class="write-hint">{{ 'oauth.consent.allowWriteHint' | transloco }}</p>
+            </div>
+          }
 
           @if (submitError(); as errorKey) {
             <p class="form-error" role="alert">
@@ -177,6 +198,21 @@ export function safeOauthRedirectUrl(value: unknown): string | null {
       }
     }
 
+    .write-option {
+      display: grid;
+      gap: 6px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-muted);
+    }
+
+    .write-hint {
+      margin: 0 0 0 32px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
     .consent-actions {
       display: flex;
       flex-wrap: wrap;
@@ -193,11 +229,20 @@ export class ConsentPageComponent {
   readonly loading = signal(false);
   readonly submitting = signal(false);
   readonly submitted = signal(false);
+  readonly writeEnabled = signal(false);
   readonly details = signal<OauthConsentRequest | null>(null);
   readonly terminalError = signal<'oauth.consent.invalidRequest' | 'oauth.consent.failed' | null>(
     null,
   );
   readonly submitError = signal<'oauth.consent.failed' | null>(null);
+
+  readonly displayedScopes = computed(() => {
+    const consent = this.details();
+    if (!consent) return [];
+    if (consent.allowWrite !== true) return consent.scopes;
+    const base = consent.scopes.filter((scope) => scope !== 'mcp:write');
+    return this.writeEnabled() ? [...base, 'mcp:write'] : base;
+  });
 
   private requestToken = '';
   private loadSeq = 0;
@@ -218,6 +263,7 @@ export class ConsentPageComponent {
     const token = rawRequest.trim();
     this.requestToken = token;
     this.details.set(null);
+    this.writeEnabled.set(false);
     this.terminalError.set(null);
     this.submitError.set(null);
     this.submitting.set(false);
@@ -247,12 +293,14 @@ export class ConsentPageComponent {
   }
 
   async decide(approve: boolean): Promise<void> {
-    if (this.submitting() || this.submitted() || !this.details() || !this.requestToken) return;
+    const consent = this.details();
+    if (this.submitting() || this.submitted() || !consent || !this.requestToken) return;
 
+    const grantWrite = approve && consent.allowWrite === true && this.writeEnabled();
     this.submitting.set(true);
     this.submitError.set(null);
     try {
-      const result = await this.oauth.decideConsent(this.requestToken, approve);
+      const result = await this.oauth.decideConsent(this.requestToken, approve, grantWrite);
       const target = safeOauthRedirectUrl(result?.redirectUrl);
       if (!target) {
         this.submitError.set('oauth.consent.failed');
