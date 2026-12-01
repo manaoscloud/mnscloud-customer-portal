@@ -1,3 +1,4 @@
+import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -10,7 +11,10 @@ export type PosTerminal = {
   terminalName: string;
   accountUUID: string;
   accountName: string;
-  operatorName: string;
+  activated: boolean;
+  deviceName: string | null;
+  devicePlatform: string | null;
+  activeSellerName: string | null;
   cashOpen: boolean;
 };
 export type PosShop = { accountUUID: string; accountName: string; terminals: PosTerminal[] };
@@ -30,10 +34,12 @@ export function groupByShop(items: PosTerminal[]): PosShop[] {
   return [...shops.values()];
 }
 
-/** POS terminals the logged-in Portal user may open; the web POS opens with a single-use code. */
+type PosActivation = { ActivationCode: string; ExpiresAt: string; TerminalUUID: string };
+
+/** Terminal activation for the logged-in customer portal user. */
 @Component({
   selector: 'mcp-pos-page',
-  imports: [MatButtonModule, MatIconModule, TranslocoPipe],
+  imports: [DatePipe, MatButtonModule, MatIconModule, TranslocoPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="page">
@@ -47,8 +53,8 @@ export function groupByShop(items: PosTerminal[]): PosShop[] {
       @if (error()) {
         <p class="card" role="alert">{{ 'pos.error' | transloco }}</p>
       }
-      @if (openError()) {
-        <p class="card" role="alert">{{ 'pos.openError' | transloco }}</p>
+      @if (activationError()) {
+        <p class="card" role="alert">{{ 'pos.activationError' | transloco }}</p>
       }
       @if (loading()) {
         <p role="status">{{ 'pos.loading' | transloco }}</p>
@@ -64,25 +70,54 @@ export function groupByShop(items: PosTerminal[]): PosShop[] {
               <li class="terminal">
                 <div class="info">
                   <strong>{{ terminal.terminalName }}</strong>
-                  <span class="operator">{{
-                    'pos.operator' | transloco: { name: terminal.operatorName }
+                  <span>{{
+                    (terminal.activated ? 'pos.activated' : 'pos.notActivated') | transloco
+                  }}</span>
+                  @if (terminal.deviceName) {
+                    <span class="detail">{{
+                      'pos.device'
+                        | transloco
+                          : { name: terminal.deviceName, platform: terminal.devicePlatform ?? '' }
+                    }}</span>
+                  }
+                  <span class="detail">{{
+                    terminal.activeSellerName
+                      ? ('pos.activeSeller' | transloco: { name: terminal.activeSellerName })
+                      : ('pos.noActiveSeller' | transloco)
                   }}</span>
                   @if (terminal.cashOpen) {
                     <span class="chip">{{ 'pos.cashOpen' | transloco }}</span>
+                  } @else {
+                    <span>{{ 'pos.cashClosed' | transloco }}</span>
                   }
                 </div>
                 <button
                   matButton="filled"
                   type="button"
-                  [disabled]="opening() !== null"
-                  (click)="open(terminal)"
+                  [disabled]="activating() !== null || terminal.activated"
+                  (click)="activate(terminal)"
                 >
-                  <mat-icon>point_of_sale</mat-icon>{{ 'pos.open' | transloco }}
+                  <mat-icon>point_of_sale</mat-icon>{{ 'pos.activate' | transloco }}
                 </button>
               </li>
             }
           </ul>
         </article>
+      }
+      @if (activation(); as code) {
+        <section class="card activation" role="status" aria-live="polite">
+          <h2>{{ 'pos.activationTitle' | transloco: { name: activationTerminalName() } }}</h2>
+          <p>{{ 'pos.activationOnce' | transloco }}</p>
+          <p>
+            <strong class="activation-code">{{ code.ActivationCode }}</strong>
+          </p>
+          <p>
+            {{ 'pos.activationExpires' | transloco: { date: (code.ExpiresAt | date: 'short') } }}
+          </p>
+          <button matButton type="button" (click)="dismissActivation()">
+            {{ 'pos.dismiss' | transloco }}
+          </button>
+        </section>
       }
       @if (shops().length > 0) {
         <p class="hint">{{ 'pos.hint' | transloco }}</p>
@@ -124,7 +159,7 @@ export function groupByShop(items: PosTerminal[]): PosShop[] {
       .info strong {
         overflow-wrap: anywhere;
       }
-      .operator {
+      .detail {
         font-size: 0.85rem;
         color: var(--text-secondary, #666);
       }
@@ -137,6 +172,14 @@ export function groupByShop(items: PosTerminal[]): PosShop[] {
       }
       button {
         --mat-button-filled-container-color: var(--tenant-primary-color, var(--primary, #0b57d0));
+      }
+      .activation {
+        padding: 20px;
+        overflow-wrap: anywhere;
+      }
+      .activation-code {
+        font-size: 1.5rem;
+        letter-spacing: 0.1em;
       }
       .hint {
         margin-top: 8px;
@@ -157,8 +200,16 @@ export class PosPageComponent {
   readonly shops = computed(() => groupByShop(this.terminals()));
   readonly loading = signal(false);
   readonly error = signal(false);
-  readonly openError = signal(false);
-  readonly opening = signal<string | null>(null);
+  readonly activationError = signal(false);
+  readonly activating = signal<string | null>(null);
+
+  readonly activation = signal<PosActivation | null>(null);
+  readonly activationTerminalName = signal('');
+
+  dismissActivation() {
+    this.activation.set(null);
+    this.activationTerminalName.set('');
+  }
 
   constructor() {
     void this.load();
@@ -187,29 +238,26 @@ export class PosPageComponent {
     }
   }
 
-  /** Opens the POS in a new tab; the single-use code travels only in the URL fragment. */
-  async open(terminal: PosTerminal) {
-    if (this.opening() !== null) return;
-    this.opening.set(terminal.terminalUUID);
-    this.openError.set(false);
-    // Opened on the click, before the request, so popup blockers allow it.
-    const popup = window.open('', '_blank');
+  async activate(terminal: PosTerminal) {
+    if (this.activating() !== null || terminal.activated) return;
+    this.activating.set(terminal.terminalUUID);
+    this.activationError.set(false);
+    this.dismissActivation();
     try {
-      const response = await this.api.post<ApiEnvelope<{ code: string; path: string }>>(
-        'customer-portal/pos/handoffs',
-        { terminalUUID: terminal.terminalUUID },
+      const response = await this.api.post<ApiEnvelope<PosActivation>>(
+        `customer-portal/pos/terminals/${encodeURIComponent(terminal.terminalUUID)}/activation`,
+        {},
       );
-      const code = response.data?.code;
-      if (!code) throw new Error('empty');
-      const path = response.data?.path || '/pos/';
-      if (!popup) throw new Error('blocked');
-      popup.opener = null;
-      popup.location.href = `${path}#handoff=${encodeURIComponent(code)}`;
+      const code = response.data;
+      if (!code?.ActivationCode || !code.ExpiresAt || code.TerminalUUID !== terminal.terminalUUID) {
+        throw new Error('Invalid activation response');
+      }
+      this.activationTerminalName.set(terminal.terminalName);
+      this.activation.set(code);
     } catch {
-      popup?.close();
-      this.openError.set(true);
+      this.activationError.set(true);
     } finally {
-      this.opening.set(null);
+      this.activating.set(null);
     }
   }
 }
