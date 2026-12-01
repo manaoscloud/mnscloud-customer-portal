@@ -144,8 +144,7 @@ const REFRESH_LIMIT = 24;
                   @if (limits.iops && limits.mbps) {
                     <span>
                       {{
-                        'vps.diskLimits.both'
-                          | transloco: { iops: limits.iops, mbps: limits.mbps }
+                        'vps.diskLimits.both' | transloco: { iops: limits.iops, mbps: limits.mbps }
                       }}
                     </span>
                   } @else if (limits.iops) {

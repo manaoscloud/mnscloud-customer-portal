@@ -96,9 +96,7 @@ function limitPair(
 }
 
 /** Display parts of a server's disk limits, or null when no limit is set. */
-export function diskLimitsView(
-  limits: VpsDiskLimits | null | undefined,
-): VpsDiskLimitsView | null {
+export function diskLimitsView(limits: VpsDiskLimits | null | undefined): VpsDiskLimitsView | null {
   if (!limits) return null;
   const iops = limitPair(limits.iopsRd, limits.iopsWr);
   const mbps = limitPair(limits.mbpsRd, limits.mbpsWr);
@@ -315,13 +313,7 @@ export function blocksAllInbound(rules: VpsFirewallRule[]): boolean {
 
 export type VpsVpnState = 'down' | 'connecting' | 'established';
 export type VpsVpnVendor =
-  | 'generic'
-  | 'mikrotik7'
-  | 'mikrotik6'
-  | 'fortinet'
-  | 'pfsense'
-  | 'cisco'
-  | 'huawei';
+  'generic' | 'mikrotik7' | 'mikrotik6' | 'fortinet' | 'pfsense' | 'cisco' | 'huawei';
 
 /** Site-to-site VPN connection the provider published to the customer (read only). */
 export type VpsVpn = {
@@ -383,7 +375,6 @@ export function bytesLabel(value: number | string | null | undefined): string {
   }
   return `${i === 0 ? n : n.toFixed(1)} ${units[i]}`;
 }
-
 
 /** NAT port forward published to the customer. */
 export type VpsPortForward = {
