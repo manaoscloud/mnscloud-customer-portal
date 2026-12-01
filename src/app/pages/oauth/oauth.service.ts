@@ -21,8 +21,12 @@ export class OauthService {
     return res.data;
   }
 
-  async decideConsent(request: string, approve: boolean): Promise<OauthConsentDecisionResult> {
-    const body: OauthConsentDecision = { request, approve };
+  async decideConsent(
+    request: string,
+    approve: boolean,
+    write = false,
+  ): Promise<OauthConsentDecisionResult> {
+    const body: OauthConsentDecision = { request, approve, write };
     const res = await this.api.post<ApiEnvelope<OauthConsentDecisionResult>>(
       'customer-portal/oauth/consent',
       body,

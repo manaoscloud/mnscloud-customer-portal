@@ -7,11 +7,13 @@ export type OauthConsentRequest = {
   customerUUID: string;
   tenantName: string | null;
   customerName: string | null;
+  allowWrite?: boolean;
 };
 
 export type OauthConsentDecision = {
   request: string;
   approve: boolean;
+  write: boolean;
 };
 
 export type OauthConsentDecisionResult = {
