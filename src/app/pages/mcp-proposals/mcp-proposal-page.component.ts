@@ -622,20 +622,8 @@ export class McpProposalPageComponent {
         this.actionError.set('mcpProposals.error.wrongPassword');
       } else if (isRateLimitedError(error)) {
         this.actionError.set('mcpProposals.error.rateLimited');
-      } else if (isExpiredProposalError(error)) {
-        this.proposal.set({ ...current, status: 'expired' });
-        this.password.set('');
-      } else if (isStaleProposalError(error)) {
-        this.lockedReason.set('mcpProposals.error.stale');
-        this.password.set('');
-      } else if (isAlreadyDecidedError(error)) {
-        this.lockedReason.set('mcpProposals.error.alreadyDecided');
-        this.password.set('');
-      } else if (isInvalidProposalError(error)) {
-        this.proposal.set(null);
-        this.terminalError.set('mcpProposals.error.invalid');
       } else {
-        this.actionError.set('mcpProposals.error.failed');
+        this.handleProposalActionError(error, current);
       }
     }
   }
@@ -666,21 +654,25 @@ export class McpProposalPageComponent {
       this.submittingAction.set(null);
     } catch (error) {
       this.submittingAction.set(null);
-      if (isExpiredProposalError(error)) {
-        this.proposal.set({ ...current, status: 'expired' });
-        this.password.set('');
-      } else if (isStaleProposalError(error)) {
-        this.lockedReason.set('mcpProposals.error.stale');
-        this.password.set('');
-      } else if (isAlreadyDecidedError(error)) {
-        this.lockedReason.set('mcpProposals.error.alreadyDecided');
-        this.password.set('');
-      } else if (isInvalidProposalError(error)) {
-        this.proposal.set(null);
-        this.terminalError.set('mcpProposals.error.invalid');
-      } else {
-        this.actionError.set('mcpProposals.error.failed');
-      }
+      this.handleProposalActionError(error, current);
+    }
+  }
+
+  private handleProposalActionError(error: unknown, current: McpProposal): void {
+    if (isExpiredProposalError(error)) {
+      this.proposal.set({ ...current, status: 'expired' });
+      this.password.set('');
+    } else if (isStaleProposalError(error)) {
+      this.lockedReason.set('mcpProposals.error.stale');
+      this.password.set('');
+    } else if (isAlreadyDecidedError(error)) {
+      this.lockedReason.set('mcpProposals.error.alreadyDecided');
+      this.password.set('');
+    } else if (isInvalidProposalError(error)) {
+      this.proposal.set(null);
+      this.terminalError.set('mcpProposals.error.invalid');
+    } else {
+      this.actionError.set('mcpProposals.error.failed');
     }
   }
 }

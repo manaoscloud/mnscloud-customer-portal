@@ -326,11 +326,22 @@ describe('McpProposalPageComponent', () => {
     expect(el.querySelector('input[type="password"]')).toBeNull();
   });
 
-  it('handles 409 already-decided conflicts during confirmation cleanly', async () => {
+  it.each([
+    {
+      label: 'already-decided',
+      message: 'Proposal already decided.',
+      code: 'MCP_PROPOSAL_ALREADY_DECIDED',
+      expectedKey: 'mcpProposals.error.alreadyDecided' as const,
+    },
+    {
+      label: 'stale',
+      message: 'Proposal is stale.',
+      code: 'MCP_PROPOSAL_STALE',
+      expectedKey: 'mcpProposals.error.stale' as const,
+    },
+  ])('handles 409 $label conflicts during confirmation cleanly', async ({ message, code, expectedKey }) => {
     setup(PROPOSAL_UUID);
-    confirmProposal.mockRejectedValueOnce(
-      new ApiError('Proposal already decided.', 409, 'MCP_PROPOSAL_ALREADY_DECIDED'),
-    );
+    confirmProposal.mockRejectedValueOnce(new ApiError(message, 409, code));
 
     const fixture = TestBed.createComponent(McpProposalPageComponent);
     fixture.detectChanges();
@@ -342,27 +353,7 @@ describe('McpProposalPageComponent', () => {
     fixture.detectChanges();
 
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.textContent).toContain(en['mcpProposals.error.alreadyDecided']);
-    expect(el.querySelector('input[type="password"]')).toBeNull();
-  });
-
-  it('handles MCP_PROPOSAL_STALE conflict cleanly', async () => {
-    setup(PROPOSAL_UUID);
-    confirmProposal.mockRejectedValueOnce(
-      new ApiError('Proposal is stale.', 409, 'MCP_PROPOSAL_STALE'),
-    );
-
-    const fixture = TestBed.createComponent(McpProposalPageComponent);
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
-
-    fixture.componentInstance.onPasswordChange('my-pass');
-    await fixture.componentInstance.confirm();
-    fixture.detectChanges();
-
-    const el = fixture.nativeElement as HTMLElement;
-    expect(el.textContent).toContain(en['mcpProposals.error.stale']);
+    expect(el.textContent).toContain(en[expectedKey]);
     expect(el.querySelector('input[type="password"]')).toBeNull();
   });
 });
