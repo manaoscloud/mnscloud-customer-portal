@@ -96,3 +96,19 @@ content endpoints. It displays only documents returned by the API and never sele
 customer or storage destination. Publication, service availability, session revocation and
 permissions are enforced server-side. Downloads use the session header and private Blob URLs;
 no provider credentials or permanent storage links reach the browser.
+
+### OAuth consent and connected applications
+
+- **Consent screen** (`/oauth/consent?request=<opaque>`): guarded portal route that reads
+  `GET /customer-portal/oauth/consent?request=<opaque>`, displays the client name, redirect
+  destination host, tenant/customer context, and effective read-only access (`mcp:read`), and
+  submits the explicit approve/deny decision to `POST /customer-portal/oauth/consent` before
+  redirecting to the API-returned `redirectUrl`.
+- **Browser sign-in continuation**: unauthenticated access to `/oauth/consent?request=<opaque>`
+  (or a `401` session revocation) redirects to `/auth/login?returnUrl=...` with a validated
+  internal router URL that preserves the opaque query parameter verbatim. If the user must change
+  a temporary password first, `returnUrl` is carried through `/profile` and resumed after the
+  password update succeeds; unsafe or external return URLs fall back to `/dashboard`.
+- **Connected applications** (`/connected-apps`): available in the Account navigation section for
+  all portal roles. Lists and revokes only the signed-in portal user's own grants through
+  `GET /customer-portal/oauth/grants` and `DELETE /customer-portal/oauth/grants/:uuid`.

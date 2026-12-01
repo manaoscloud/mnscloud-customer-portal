@@ -52,6 +52,7 @@ const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
     title: 'nav.section.account',
     items: [
       { path: '/users', icon: 'group', label: 'nav.users' },
+      { path: '/connected-apps', icon: 'apps', label: 'nav.connectedApps' },
       { path: '/profile', icon: 'person', label: 'nav.profile' },
     ],
   },

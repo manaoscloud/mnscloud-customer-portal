@@ -1,4 +1,5 @@
 import { Component, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { ActivatedRoute, Router } from '@angular/router';
 import {
   AbstractControl,
   FormBuilder,
@@ -12,6 +13,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { AuthService } from '../../core/auth/auth.service';
+import { sanitizeReturnUrl } from '../../core/auth/return-url';
 import { PortalI18nService } from '../../core/i18n/portal-i18n.service';
 import { ApiService } from '../../services/api.service';
 import type { ApiEnvelope } from '../../models/session.model';
@@ -127,6 +129,8 @@ function sameAsNew(control: AbstractControl): ValidationErrors | null {
 export class ProfilePageComponent implements OnInit {
   private readonly api = inject(ApiService);
   private readonly i18n = inject(PortalI18nService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   readonly auth = inject(AuthService);
   readonly profile = signal<Record<string, string | number | null> | null>(null);
   readonly saving = signal(false);
@@ -158,12 +162,17 @@ export class ProfilePageComponent implements OnInit {
     this.saving.set(true);
     this.message.set(null);
     try {
+      const wasMandatory = Boolean(this.auth.user()?.mustChangePassword);
       const { currentPassword, newPassword } = this.form.getRawValue();
       await this.api.post('customer-portal/auth/password', { currentPassword, newPassword });
       this.auth.markPasswordChanged();
       this.form.reset();
       this.failed.set(false);
       this.message.set(this.i18n.t('profile.passwordChanged'));
+      const returnUrl = sanitizeReturnUrl(this.route.snapshot.queryParamMap.get('returnUrl'));
+      if (wasMandatory && returnUrl) {
+        await this.router.navigateByUrl(returnUrl);
+      }
     } catch (error) {
       this.failed.set(true);
       const text = error instanceof Error ? error.message : '';

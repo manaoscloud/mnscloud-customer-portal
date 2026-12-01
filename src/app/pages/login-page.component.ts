@@ -1,5 +1,5 @@
 import { Component, ElementRef, inject, signal, ChangeDetectionStrategy } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -7,6 +7,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { AuthService } from '../core/auth/auth.service';
+import { resolveReturnUrl, sanitizeReturnUrl } from '../core/auth/return-url';
 import { LanguagePickerComponent } from '../core/i18n/language-picker.component';
 import { PortalI18nService } from '../core/i18n/portal-i18n.service';
 
@@ -106,6 +107,7 @@ import { PortalI18nService } from '../core/i18n/portal-i18n.service';
 export class LoginPageComponent {
   private readonly fb = inject(FormBuilder);
   private readonly auth = inject(AuthService);
+  private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly i18n = inject(PortalI18nService);
@@ -132,10 +134,16 @@ export class LoginPageComponent {
     try {
       const { login, password } = this.form.getRawValue();
       await this.auth.signIn(login ?? '', password ?? '');
+      const returnUrl = sanitizeReturnUrl(this.route.snapshot.queryParamMap.get('returnUrl'));
       // A generated (temporary) password is changed first, on the profile page.
-      await this.router.navigateByUrl(
-        this.auth.user()?.mustChangePassword ? '/profile' : '/dashboard',
-      );
+      if (this.auth.user()?.mustChangePassword) {
+        await this.router.navigate(
+          ['/profile'],
+          returnUrl ? { queryParams: { returnUrl } } : undefined,
+        );
+      } else {
+        await this.router.navigateByUrl(resolveReturnUrl(returnUrl));
+      }
     } catch (error) {
       this.error.set(error instanceof Error ? error.message : this.i18n.t('login.failed'));
     } finally {

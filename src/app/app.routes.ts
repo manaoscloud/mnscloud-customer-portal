@@ -139,6 +139,18 @@ export const routes: Routes = [
             (m) => m.AssistantPageComponent,
           ),
       },
+      {
+        path: 'oauth/consent',
+        loadComponent: () =>
+          import('./pages/oauth/consent-page.component').then((m) => m.ConsentPageComponent),
+      },
+      {
+        path: 'connected-apps',
+        loadComponent: () =>
+          import('./pages/connected-apps/connected-apps-page.component').then(
+            (m) => m.ConnectedAppsPageComponent,
+          ),
+      },
       { path: 'profile', component: ProfilePageComponent },
       { path: 'users', component: UsersPageComponent },
     ],
