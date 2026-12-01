@@ -82,10 +82,13 @@ export function formatProposalBody(body: unknown): string | null {
     try {
       return JSON.stringify(body, null, 2);
     } catch {
-      return String(body);
+      return '';
     }
   }
-  return String(body);
+  if (typeof body === 'number' || typeof body === 'boolean' || typeof body === 'bigint') {
+    return `${body}`;
+  }
+  return '';
 }
 
 @Component({
@@ -457,7 +460,7 @@ export class McpProposalPageComponent {
   readonly showPassword = signal(false);
   readonly submittingAction = signal<'confirm' | 'reject' | null>(null);
 
-  readonly effectiveStatus = computed<McpProposalStatus | string>(() => {
+  readonly effectiveStatus = computed<McpProposalStatus | (string & {})>(() => {
     const item = this.proposal();
     if (!item) return 'proposed';
     if (isProposalExpired(item)) return 'expired';

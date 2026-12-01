@@ -302,7 +302,7 @@ describe('McpProposalPageComponent', () => {
 
     const el = notFoundFixture.nativeElement as HTMLElement;
     expect(el.textContent).toContain(en['mcpProposals.error.invalid']);
-    expect(el.querySelectorAll('button').length).toBe(0);
+    expect(el.querySelectorAll('button')).toHaveLength(0);
   });
 
   it('renders already-decided proposals read-only with no action controls', async () => {
