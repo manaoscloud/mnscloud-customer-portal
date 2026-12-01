@@ -5,7 +5,27 @@ import en from '../../../../public/i18n/en-US.json';
 import { ApiError, ApiService } from '../../services/api.service';
 import { VpsPageComponent } from './vps-page.component';
 import { consoleSocketUrl, termproxyInput, termproxyResize } from './vps-console.component';
-import { memoryLabel, powerActions, serverState, type VpsServer } from './vps.model';
+import {
+  diskBurstRate,
+  diskLimitsView,
+  memoryLabel,
+  powerActions,
+  serverState,
+  type VpsDiskLimits,
+  type VpsServer,
+} from './vps.model';
+
+const DISK_LIMITS: VpsDiskLimits = {
+  iopsRd: 2000,
+  iopsWr: 1000,
+  iopsRdMax: 4000,
+  iopsWrMax: 2000,
+  mbpsRd: 100,
+  mbpsWr: 50,
+  mbpsRdMax: 200,
+  mbpsWrMax: 100,
+  burstSeconds: 30,
+};
 
 const SERVER: VpsServer = {
   HviUUID: 'vps-1',
@@ -21,6 +41,7 @@ const SERVER: VpsServer = {
   Vcpus: '2',
   MemoryMb: '2048',
   DiskGb: '40',
+  DiskLimits: null,
   GraphicalConsole: 1,
   CanPower: 1,
   CanConsole: 1,
@@ -54,6 +75,53 @@ describe('VPS model', () => {
         path: '/hosting/vps/console/ws',
       }),
     ).toBe('wss://portal.example.com/api/v1/hosting/vps/console/ws?token=a%20b');
+  });
+
+  it('formats disk limits and hides empty limits', () => {
+    expect(diskLimitsView(null)).toBeNull();
+    expect(diskLimitsView(undefined)).toBeNull();
+    expect(
+      diskLimitsView({
+        iopsRd: null,
+        iopsWr: null,
+        iopsRdMax: null,
+        iopsWrMax: null,
+        mbpsRd: 0,
+        mbpsWr: 0,
+        mbpsRdMax: null,
+        mbpsWrMax: null,
+        burstSeconds: 30,
+      }),
+    ).toBeNull();
+
+    const full = diskLimitsView(DISK_LIMITS);
+    expect(full).toEqual({
+      iops: '2000/1000',
+      mbps: '100/50',
+      burstIops: '4000/2000',
+      burstMbps: '200/100',
+      burstSeconds: 30,
+    });
+    expect(diskBurstRate(full!)).toBe('4000/2000 IOPS · 200/100 MB/s');
+
+    const iopsOnly = diskLimitsView({
+      ...DISK_LIMITS,
+      mbpsRd: null,
+      mbpsWr: null,
+      iopsRdMax: null,
+      iopsWrMax: null,
+      mbpsRdMax: null,
+      mbpsWrMax: null,
+      burstSeconds: null,
+    });
+    expect(iopsOnly).toEqual({
+      iops: '2000/1000',
+      mbps: null,
+      burstIops: null,
+      burstMbps: null,
+      burstSeconds: null,
+    });
+    expect(diskBurstRate(iopsOnly!)).toBeNull();
   });
 });
 
@@ -120,5 +188,53 @@ describe('VpsPageComponent', () => {
     await fixture.componentInstance.load();
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('No server available');
+  });
+
+  it('hides disk limits when DiskLimits is null', async () => {
+    const fixture = TestBed.createComponent(VpsPageComponent);
+    await fixture.componentInstance.load();
+    fixture.detectChanges();
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).not.toContain('IOPS');
+    expect(text).not.toContain('MB/s');
+    expect(text).not.toContain('Burst:');
+    expect(fixture.nativeElement.querySelector('.disk-limits')).toBeNull();
+  });
+
+  it('shows disk limits and burst details when DiskLimits is present', async () => {
+    apiGet.mockResolvedValue({ data: { items: [{ ...SERVER, DiskLimits: DISK_LIMITS }] } });
+    const fixture = TestBed.createComponent(VpsPageComponent);
+    await fixture.componentInstance.load();
+    fixture.detectChanges();
+    const limitsEl = fixture.nativeElement.querySelector('.disk-limits') as HTMLElement | null;
+    expect(limitsEl).not.toBeNull();
+    expect(limitsEl?.textContent).toContain('up to 2000/1000 IOPS (read/write) · 100/50 MB/s');
+    expect(limitsEl?.textContent).toContain('Burst: 4000/2000 IOPS · 200/100 MB/s for up to 30 s');
+  });
+
+  it('shows disk limits without burst text when burst values are absent', async () => {
+    apiGet.mockResolvedValue({
+      data: {
+        items: [
+          {
+            ...SERVER,
+            DiskLimits: {
+              ...DISK_LIMITS,
+              iopsRdMax: null,
+              iopsWrMax: null,
+              mbpsRdMax: null,
+              mbpsWrMax: null,
+              burstSeconds: null,
+            },
+          },
+        ],
+      },
+    });
+    const fixture = TestBed.createComponent(VpsPageComponent);
+    await fixture.componentInstance.load();
+    fixture.detectChanges();
+    const limitsEl = fixture.nativeElement.querySelector('.disk-limits') as HTMLElement | null;
+    expect(limitsEl?.textContent).toContain('up to 2000/1000 IOPS (read/write) · 100/50 MB/s');
+    expect(limitsEl?.textContent).not.toContain('Burst:');
   });
 });

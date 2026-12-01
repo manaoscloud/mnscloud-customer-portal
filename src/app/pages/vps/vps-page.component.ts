@@ -13,9 +13,12 @@ import { VpsNetworkComponent } from './vps-network.component';
 import { VpsSnapshotsComponent } from './vps-snapshots.component';
 import { VpsVpnComponent } from './vps-vpn.component';
 import {
+  diskBurstRate,
+  diskLimitsView,
   memoryLabel,
   powerActions,
   serverState,
+  type VpsDiskLimitsView,
   type VpsPowerAction,
   type VpsServer,
 } from './vps.model';
@@ -132,6 +135,34 @@ const REFRESH_LIMIT = 24;
                   }
                   @if (server.DiskGb) {
                     <span>{{ server.DiskGb }} GB {{ 'vps.disk' | transloco }}</span>
+                  }
+                </dd>
+              }
+              @if (diskLimits(server); as limits) {
+                <dt class="disk-limits-label">{{ 'vps.diskLimits.label' | transloco }}</dt>
+                <dd class="disk-limits">
+                  @if (limits.iops && limits.mbps) {
+                    <span>
+                      {{
+                        'vps.diskLimits.both' | transloco: { iops: limits.iops, mbps: limits.mbps }
+                      }}
+                    </span>
+                  } @else if (limits.iops) {
+                    <span>{{ 'vps.diskLimits.iops' | transloco: { iops: limits.iops } }}</span>
+                  } @else if (limits.mbps) {
+                    <span>{{ 'vps.diskLimits.mbps' | transloco: { mbps: limits.mbps } }}</span>
+                  }
+                  @if (burstRate(limits); as burst) {
+                    <small class="disk-limits-burst">
+                      @if (limits.burstSeconds) {
+                        {{
+                          'vps.diskLimits.burstFor'
+                            | transloco: { rate: burst, seconds: limits.burstSeconds }
+                        }}
+                      } @else {
+                        {{ 'vps.diskLimits.burst' | transloco: { rate: burst } }}
+                      }
+                    </small>
                   }
                 </dd>
               }
@@ -276,6 +307,17 @@ const REFRESH_LIMIT = 24;
       margin: 0;
       min-width: 0;
     }
+    .disk-limits-label {
+      align-self: start;
+    }
+    .disk-limits {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+    }
+    .disk-limits-burst {
+      font-size: 12px;
+    }
     code {
       overflow-wrap: anywhere;
       user-select: all;
@@ -322,6 +364,7 @@ export class VpsPageComponent {
 
   readonly state = serverState;
   readonly actions = powerActions;
+  readonly burstRate = diskBurstRate;
 
   constructor() {
     inject(DestroyRef).onDestroy(() => clearTimeout(this.timer));
@@ -334,6 +377,10 @@ export class VpsPageComponent {
 
   memory(server: VpsServer): string | null {
     return memoryLabel(server.MemoryMb);
+  }
+
+  diskLimits(server: VpsServer): VpsDiskLimitsView | null {
+    return diskLimitsView(server.DiskLimits);
   }
 
   async load(): Promise<void> {

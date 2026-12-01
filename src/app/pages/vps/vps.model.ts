@@ -1,3 +1,25 @@
+/** Effective disk IOPS and throughput limits reported by the portal API (read-only). */
+export type VpsDiskLimits = {
+  iopsRd: number | null;
+  iopsWr: number | null;
+  iopsRdMax: number | null;
+  iopsWrMax: number | null;
+  mbpsRd: number | null;
+  mbpsWr: number | null;
+  mbpsRdMax: number | null;
+  mbpsWrMax: number | null;
+  burstSeconds: number | null;
+};
+
+/** Display parts of a server's disk limits, ready for localized rendering. */
+export type VpsDiskLimitsView = {
+  iops: string | null;
+  mbps: string | null;
+  burstIops: string | null;
+  burstMbps: string | null;
+  burstSeconds: number | null;
+};
+
 /** A published server of the customer, as the portal API returns it (no provider data). */
 export type VpsServer = {
   HviUUID: string;
@@ -13,6 +35,7 @@ export type VpsServer = {
   Vcpus: string | null;
   MemoryMb: string | null;
   DiskGb: string | null;
+  DiskLimits?: VpsDiskLimits | null;
   GraphicalConsole: number;
   CanPower: number;
   CanConsole: number;
@@ -54,6 +77,44 @@ export function memoryLabel(memoryMb: string | null): string | null {
   if (!Number.isFinite(value) || value <= 0) return null;
   const gb = value / 1024;
   return `${Number.isInteger(gb) ? gb : gb.toFixed(1)} GB`;
+}
+
+function positiveLimit(value: number | null | undefined): number | null {
+  if (value === null || value === undefined) return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function limitPair(
+  read: number | null | undefined,
+  write: number | null | undefined,
+): string | null {
+  const rd = positiveLimit(read);
+  const wr = positiveLimit(write);
+  if (rd === null && wr === null) return null;
+  return `${rd ?? '—'}/${wr ?? '—'}`;
+}
+
+/** Display parts of a server's disk limits, or null when no limit is set. */
+export function diskLimitsView(limits: VpsDiskLimits | null | undefined): VpsDiskLimitsView | null {
+  if (!limits) return null;
+  const iops = limitPair(limits.iopsRd, limits.iopsWr);
+  const mbps = limitPair(limits.mbpsRd, limits.mbpsWr);
+  const burstIops = limitPair(limits.iopsRdMax, limits.iopsWrMax);
+  const burstMbps = limitPair(limits.mbpsRdMax, limits.mbpsWrMax);
+  const burstSeconds = positiveLimit(limits.burstSeconds);
+  if (!iops && !mbps && !burstIops && !burstMbps) return null;
+  return { iops, mbps, burstIops, burstMbps, burstSeconds };
+}
+
+/** Combined burst rate string ("4000/2000 IOPS · 200/100 MB/s"), or null when no burst is set. */
+export function diskBurstRate(
+  limits: Pick<VpsDiskLimitsView, 'burstIops' | 'burstMbps'>,
+): string | null {
+  const parts: string[] = [];
+  if (limits.burstIops) parts.push(`${limits.burstIops} IOPS`);
+  if (limits.burstMbps) parts.push(`${limits.burstMbps} MB/s`);
+  return parts.length ? parts.join(' · ') : null;
 }
 
 /** A snapshot of a published server (no provider id or job details). */
@@ -252,13 +313,7 @@ export function blocksAllInbound(rules: VpsFirewallRule[]): boolean {
 
 export type VpsVpnState = 'down' | 'connecting' | 'established';
 export type VpsVpnVendor =
-  | 'generic'
-  | 'mikrotik7'
-  | 'mikrotik6'
-  | 'fortinet'
-  | 'pfsense'
-  | 'cisco'
-  | 'huawei';
+  'generic' | 'mikrotik7' | 'mikrotik6' | 'fortinet' | 'pfsense' | 'cisco' | 'huawei';
 
 /** Site-to-site VPN connection the provider published to the customer (read only). */
 export type VpsVpn = {
@@ -320,7 +375,6 @@ export function bytesLabel(value: number | string | null | undefined): string {
   }
   return `${i === 0 ? n : n.toFixed(1)} ${units[i]}`;
 }
-
 
 /** NAT port forward published to the customer. */
 export type VpsPortForward = {
