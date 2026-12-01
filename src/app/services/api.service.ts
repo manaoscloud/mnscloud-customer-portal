@@ -1,4 +1,5 @@
 import { Injectable, inject } from '@angular/core';
+import { buildLoginRedirectUrl } from '../core/auth/return-url';
 import { RuntimeConfigService } from '../core/runtime/runtime-config.service';
 
 /** Refused request: the message of the API plus the HTTP status and code to tell cases apart. */
@@ -18,9 +19,17 @@ export class ApiError extends Error {
 export class ApiService {
   private readonly runtime = inject(RuntimeConfigService);
 
+  /** Indirection for full-page navigation so unit tests can assert the destination URL. */
+  navigateTo = (url: string): void => {
+    window.location.assign(url);
+  };
+
   /** Full reload to the login page so every in-memory session state is reset. */
   sessionRevoked = (): void => {
-    window.location.assign(new URL('auth/login', document.baseURI).toString());
+    const baseUri = document.querySelector('base[href]')
+      ? document.baseURI
+      : `${window.location.origin}/`;
+    this.navigateTo(buildLoginRedirectUrl(baseUri, window.location.href));
   };
 
   async get<T>(endpoint: string): Promise<T> {

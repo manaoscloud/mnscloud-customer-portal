@@ -48,4 +48,16 @@ describe('portal navigation', () => {
     await nav.load();
     expect(nav.hidden().size).toBe(0);
   });
+
+  it('keeps /connected-apps visible in the account section even when role-restricted entries are hidden', () => {
+    expect(sectionOf('/connected-apps')).toBe('connected-apps');
+    const accountMenu = [
+      {
+        title: 'nav.section.account',
+        items: [{ path: '/users' }, { path: '/connected-apps' }, { path: '/profile' }],
+      },
+    ];
+    const filtered = filterMenu(accountMenu, new Set(['users']));
+    expect(filtered[0].items.map((item) => item.path)).toEqual(['/connected-apps', '/profile']);
+  });
 });
