@@ -275,7 +275,7 @@ describe('POS portal page', () => {
     let resolveFirst!: (value: unknown) => void;
     const api = TestBed.inject(ApiService);
     api.get = ((url: string) => url.includes('accountUUID=A')
-      ? new Promise(resolve => { resolveFirst = resolve; })
+      ? new Promise<unknown>(resolve => { resolveFirst = resolve; })
       : Promise.resolve({ data: { items: [{ employeeUUID: 'E2', employeeName: 'Second' }] } })) as typeof api.get;
     const first = component.loadEmployees('A');
     await component.loadEmployees('B');
