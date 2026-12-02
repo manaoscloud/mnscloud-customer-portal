@@ -2,6 +2,7 @@ import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
+import { PosSellersComponent } from './pos-sellers.component';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { ApiError, ApiService } from '../../services/api.service';
 import type { ApiEnvelope } from '../../models/session.model';
@@ -39,7 +40,7 @@ type PosActivation = { ActivationCode: string; ExpiresAt: string; TerminalUUID: 
 /** Terminal activation for the logged-in customer portal user. */
 @Component({
   selector: 'mcp-pos-page',
-  imports: [DatePipe, MatButtonModule, MatIconModule, TranslocoPipe],
+  imports: [DatePipe, MatButtonModule, MatIconModule, TranslocoPipe, PosSellersComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="page">
@@ -94,16 +95,29 @@ type PosActivation = { ActivationCode: string; ExpiresAt: string; TerminalUUID: 
                 <button
                   matButton="filled"
                   type="button"
-                  [disabled]="activating() !== null || terminal.activated"
+                  [disabled]="activating() !== null || revoking() !== null || terminal.activated"
                   (click)="activate(terminal)"
                 >
                   <mat-icon>point_of_sale</mat-icon>{{ 'pos.activate' | transloco }}
                 </button>
+                @if (terminal.activated) {
+                  <button matButton type="button" [disabled]="revoking() !== null || activating() !== null"
+                    (click)="revokeTarget.set(terminal)">{{ 'pos.revoke' | transloco }}</button>
+                }
               </li>
             }
           </ul>
         </article>
       }
+      @if (revokeTarget(); as target) {
+        <section class="card activation" role="alert">
+          <p>{{ 'pos.revokeConfirm' | transloco: { name: target.terminalName } }}</p>
+          <button matButton type="button" [disabled]="revoking() !== null" (click)="revokeDevice(target)">{{ 'pos.revoke' | transloco }}</button>
+          <button matButton type="button" [disabled]="revoking() !== null" (click)="revokeTarget.set(null)">{{ 'pos.sellers.cancel' | transloco }}</button>
+        </section>
+      }
+      @if (revokeError()) { <p role="alert">{{ 'pos.revokeError' | transloco }}</p> }
+      @if (revoked()) { <p role="status">{{ 'pos.revoked' | transloco }}</p> }
       @if (activation(); as code) {
         <section class="card activation" role="status" aria-live="polite">
           <h2>{{ 'pos.activationTitle' | transloco: { name: activationTerminalName() } }}</h2>
@@ -122,6 +136,7 @@ type PosActivation = { ActivationCode: string; ExpiresAt: string; TerminalUUID: 
       @if (shops().length > 0) {
         <p class="hint">{{ 'pos.hint' | transloco }}</p>
       }
+      <mcp-pos-sellers [shops]="shops()" />
     </section>
   `,
   styles: [
@@ -196,6 +211,29 @@ type PosActivation = { ActivationCode: string; ExpiresAt: string; TerminalUUID: 
 })
 export class PosPageComponent {
   private readonly api = inject(ApiService);
+  readonly revokeTarget = signal<PosTerminal | null>(null);
+  readonly revoking = signal<string | null>(null);
+  readonly revokeError = signal(false);
+  readonly revoked = signal(false);
+
+  async revokeDevice(terminal: PosTerminal) {
+    if (!terminal.activated || this.revoking() || this.activating()) return;
+    this.revoking.set(terminal.terminalUUID);
+    this.revokeError.set(false);
+    this.revoked.set(false);
+    this.dismissActivation();
+    try {
+      await this.api.post(`customer-portal/pos/terminals/${encodeURIComponent(terminal.terminalUUID)}/revoke-device`, {});
+      this.revokeTarget.set(null);
+      this.revoked.set(true);
+      await this.load();
+    } catch {
+      this.revokeError.set(true);
+    } finally {
+      this.revoking.set(null);
+    }
+  }
+
   readonly terminals = signal<PosTerminal[]>([]);
   readonly shops = computed(() => groupByShop(this.terminals()));
   readonly loading = signal(false);
@@ -239,7 +277,7 @@ export class PosPageComponent {
   }
 
   async activate(terminal: PosTerminal) {
-    if (this.activating() !== null || terminal.activated) return;
+    if (this.activating() !== null || this.revoking() !== null || terminal.activated) return;
     this.activating.set(terminal.terminalUUID);
     this.activationError.set(false);
     this.dismissActivation();
