@@ -606,7 +606,7 @@ export class AssistantPageComponent implements OnInit {
     this.loadingConversations.set(true);
     try {
       const list = await this.assistantService.listConversations();
-      this.conversations.set(list);
+      this.conversations.set(Array.isArray(list) ? list : []);
     } catch {
       this.conversations.set([]);
     } finally {
@@ -619,7 +619,7 @@ export class AssistantPageComponent implements OnInit {
     this.loadingMessages.set(true);
     try {
       const details = await this.assistantService.getConversation(uuid);
-      this.messages.set(details.messages || []);
+      this.messages.set(Array.isArray(details?.messages) ? details.messages : []);
     } catch {
       this.messages.set([]);
     } finally {
