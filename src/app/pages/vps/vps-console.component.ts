@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  computed,
   DestroyRef,
   ElementRef,
   inject,
@@ -73,11 +74,15 @@ function ensureTerminalStyles() {
   template: `
     <div class="frame">
       <header>
-        <div>
-          <strong>{{ 'vps.console' | transloco }} · {{ server().HviName }}</strong>
-          <span class="status" [class.error]="failed()" role="status">{{
-            status() | transloco
-          }}</span>
+        <div class="title">
+          <span class="icon-badge"><mat-icon>terminal</mat-icon></span>
+          <div>
+            <strong [title]="server().HviName">{{ server().HviName }}</strong>
+            <span class="status" [attr.data-status]="statusKind()" role="status">
+              <span class="dot" aria-hidden="true"></span>
+              {{ 'vps.console' | transloco }} · {{ status() | transloco }}
+            </span>
+          </div>
         </div>
         <div class="actions">
           @if (passwordAvailable()) {
@@ -126,11 +131,15 @@ function ensureTerminalStyles() {
       z-index: 1000;
       display: grid;
       place-items: stretch;
-      padding: 16px;
+      padding: 24px;
       background: rgb(0 0 0 / 60%);
+      backdrop-filter: blur(2px);
     }
     .frame {
       display: flex;
+      width: min(1600px, 100%);
+      justify-self: center;
+      box-shadow: 0 24px 48px -12px rgb(0 0 0 / 45%);
       flex-direction: column;
       gap: 12px;
       min-height: 0;
@@ -145,15 +154,49 @@ function ensureTerminalStyles() {
       justify-content: space-between;
       gap: 12px;
     }
-    header > div:first-child {
+    .title {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .title > div {
       display: grid;
       gap: 2px;
+      min-width: 0;
+    }
+    .title strong {
+      overflow: hidden;
+      font-size: 16px;
+      font-weight: 650;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .icon-badge {
+      flex: none;
+      width: 40px;
+      height: 40px;
     }
     .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       color: var(--muted);
       font-size: 13px;
     }
-    .status.error {
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .status[data-status='connected'] .dot {
+      color: var(--success);
+    }
+    .status[data-status='connecting'] .dot {
+      color: var(--warning);
+    }
+    .status[data-status='error'] {
       color: var(--mat-sys-error);
     }
     .actions,
@@ -191,6 +234,14 @@ export class VpsConsoleComponent {
   private readonly screen = viewChild.required<ElementRef<HTMLDivElement>>('screen');
   readonly status = signal('vps.connecting');
   readonly failed = signal(false);
+  /** Colour of the status dot: connected, connecting, error or idle. */
+  readonly statusKind = computed(() => {
+    if (this.failed()) return 'error';
+    const status = this.status();
+    if (status === 'vps.connected') return 'connected';
+    if (status === 'vps.connecting') return 'connecting';
+    return 'idle';
+  });
   readonly type = signal<VpsConsoleSession['type'] | null>(null);
   readonly passwordAvailable = signal(false);
   readonly credential = signal<{ username: string; password: string } | null>(null);
