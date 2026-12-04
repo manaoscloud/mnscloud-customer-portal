@@ -21,11 +21,14 @@ export type AskResponse = {
 export class AssistantService {
   private readonly api = inject(ApiService);
 
+  /** The API returns a page (`data.items`); an array is never assumed from `data` itself. */
   async listConversations(): Promise<AssistantConversation[]> {
-    const res = await this.api.get<{ data?: AssistantConversation[] }>(
-      'customer-portal/assistant/conversations',
-    );
-    return res?.data ?? [];
+    const res = await this.api.get<{
+      data?: { items?: AssistantConversation[] } | AssistantConversation[];
+    }>('customer-portal/assistant/conversations');
+    const data = res?.data;
+    if (Array.isArray(data)) return data;
+    return Array.isArray(data?.items) ? data.items : [];
   }
 
   async getConversation(uuid: string): Promise<ConversationDetails> {

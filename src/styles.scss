@@ -396,6 +396,9 @@ mcp-connection-test-page {
   flex-direction: column;
   min-width: 0;
   background: var(--surface-muted);
+  // Keep the same width whether or not the page scrolls: the scrollbar space is always reserved,
+  // so the top bar and the page do not jump between short and long pages.
+  scrollbar-gutter: stable;
   // Material gives the content z-index 1, below the side menu: a full-screen panel opened from a
   // page (console, metrics, dialogs with position: fixed) was painted under the menu. Without its
   // own stacking context the panels stack against the menu and cover the whole window.
@@ -406,6 +409,8 @@ mcp-connection-test-page {
   position: sticky;
   top: 0;
   z-index: 3;
+  // A flex child of the scrolling column: without this a long page shrinks the bar below 64px.
+  flex: none;
   height: 64px;
   gap: 8px;
   padding: 0 20px;
