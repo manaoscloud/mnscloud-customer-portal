@@ -13,6 +13,7 @@ import { VpsNetworkComponent } from './vps-network.component';
 import { VpsSnapshotsComponent } from './vps-snapshots.component';
 import { VpsVpnComponent } from './vps-vpn.component';
 import {
+  addressRows,
   diskBurstRate,
   diskLimitsView,
   memoryLabel,
@@ -72,152 +73,166 @@ const REFRESH_LIMIT = 24;
 
       <div class="servers">
         @for (server of servers(); track server.HviUUID) {
-          <article class="card server">
-            <div class="head">
+          <article class="card server" [attr.data-state]="state(server)">
+            <header class="head">
               <span class="icon-badge"><mat-icon>dns</mat-icon></span>
               <div class="name">
-                <h2>{{ server.HviName }}</h2>
-                @if (server.PlanName) {
-                  <small>{{ server.PlanName }}</small>
-                }
+                <h2 [title]="server.HviName">{{ server.HviName }}</h2>
+                <div class="meta">
+                  <span class="state" [attr.data-state]="state(server)">
+                    <span class="dot" aria-hidden="true"></span>
+                    {{ 'vps.state.' + state(server) | transloco }}
+                  </span>
+                  @if (server.PlanName) {
+                    <span class="plan" [title]="server.PlanName">{{ server.PlanName }}</span>
+                  }
+                </div>
               </div>
-              <span class="state" [attr.data-state]="state(server)">
-                {{ 'vps.state.' + state(server) | transloco }}
-              </span>
-            </div>
+            </header>
 
             @if (server.PowerHeld === 1) {
-              <p class="hint">{{ 'vps.heldHint' | transloco }}</p>
+              <p class="hint">
+                <mat-icon>warning</mat-icon>
+                {{ 'vps.heldHint' | transloco }}
+              </p>
             }
 
-            <dl>
-              @if (server.PublicIpv4) {
-                <dt>{{ 'vps.publicIpv4' | transloco }}</dt>
-                <dd>
-                  <code>{{ server.PublicIpv4 }}</code>
-                  <button
-                    matIconButton
-                    type="button"
-                    (click)="copy(server.PublicIpv4)"
-                    [matTooltip]="'vps.copy' | transloco"
-                    [attr.aria-label]="'vps.copy' | transloco"
-                  >
-                    <mat-icon>content_copy</mat-icon>
-                  </button>
-                </dd>
-              }
-              @if (server.PublicIpv6) {
-                <dt>{{ 'vps.publicIpv6' | transloco }}</dt>
-                <dd>
-                  <code>{{ server.PublicIpv6 }}</code>
-                </dd>
-              }
-              @if (server.PrivateIpv4) {
-                <dt>{{ 'vps.privateIpv4' | transloco }}</dt>
-                <dd>
-                  <code>{{ server.PrivateIpv4 }}</code>
-                </dd>
-              }
-              @if (server.Username) {
-                <dt>{{ 'vps.user' | transloco }}</dt>
-                <dd>
-                  <code>{{ server.Username }}</code>
-                </dd>
-              }
-              @if (server.Vcpus || memory(server) || server.DiskGb) {
-                <dt>{{ 'vps.resources' | transloco }}</dt>
-                <dd>
-                  @if (server.Vcpus) {
-                    <span>{{ server.Vcpus }} vCPU</span>
-                  }
-                  @if (memory(server); as ram) {
-                    <span>{{ ram }} RAM</span>
-                  }
-                  @if (server.DiskGb) {
-                    <span>{{ server.DiskGb }} GB {{ 'vps.disk' | transloco }}</span>
-                  }
-                </dd>
-              }
-              @if (diskLimits(server); as limits) {
-                <dt class="disk-limits-label">{{ 'vps.diskLimits.label' | transloco }}</dt>
-                <dd class="disk-limits">
-                  @if (limits.iops && limits.mbps) {
-                    <span>
-                      {{
-                        'vps.diskLimits.both' | transloco: { iops: limits.iops, mbps: limits.mbps }
-                      }}
-                    </span>
-                  } @else if (limits.iops) {
-                    <span>{{ 'vps.diskLimits.iops' | transloco: { iops: limits.iops } }}</span>
-                  } @else if (limits.mbps) {
-                    <span>{{ 'vps.diskLimits.mbps' | transloco: { mbps: limits.mbps } }}</span>
-                  }
-                  @if (burstRate(limits); as burst) {
-                    <small class="disk-limits-burst">
-                      @if (limits.burstSeconds) {
-                        {{
-                          'vps.diskLimits.burstFor'
-                            | transloco: { rate: burst, seconds: limits.burstSeconds }
-                        }}
-                      } @else {
-                        {{ 'vps.diskLimits.burst' | transloco: { rate: burst } }}
-                      }
-                    </small>
-                  }
-                </dd>
+            @if (server.Vcpus || memory(server) || server.DiskGb) {
+              <div class="specs" [attr.aria-label]="'vps.resources' | transloco">
+                <div class="spec">
+                  <mat-icon>memory</mat-icon>
+                  <strong>{{ server.Vcpus || '—' }}</strong>
+                  <span>vCPU</span>
+                </div>
+                <div class="spec">
+                  <mat-icon>developer_board</mat-icon>
+                  <strong>{{ memory(server) || '—' }}</strong>
+                  <span>RAM</span>
+                </div>
+                <div class="spec">
+                  <mat-icon>storage</mat-icon>
+                  <strong>{{ server.DiskGb ? server.DiskGb + ' GB' : '—' }}</strong>
+                  <span>{{ 'vps.diskLimits.label' | transloco }}</span>
+                </div>
+              </div>
+            }
+
+            <dl class="details">
+              @for (row of addresses(server); track row.label) {
+                <div class="row">
+                  <dt>{{ row.label | transloco }}</dt>
+                  <dd>
+                    <code [title]="row.value">{{ row.value }}</code>
+                    <button
+                      matIconButton
+                      class="copy"
+                      type="button"
+                      (click)="copy(row.value)"
+                      [matTooltip]="'vps.copy' | transloco"
+                      [attr.aria-label]="'vps.copy' | transloco"
+                    >
+                      <mat-icon>content_copy</mat-icon>
+                    </button>
+                  </dd>
+                </div>
               }
             </dl>
 
-            <div class="actions">
-              @if (confirming()?.uuid === server.HviUUID) {
-                <span class="confirm">
-                  {{ 'vps.confirm.' + confirming()!.action | transloco }}
+            @if (diskLimits(server); as limits) {
+              <div class="disk-limits">
+                <span class="disk-limits-label">
+                  <mat-icon>speed</mat-icon>
+                  {{ 'vps.diskLimits.performance' | transloco }}
                 </span>
-                <button matButton="text" type="button" (click)="confirming.set(null)">
-                  {{ 'vps.cancel' | transloco }}
-                </button>
-                <button
-                  matButton="filled"
-                  type="button"
-                  [disabled]="busy() === server.HviUUID"
-                  (click)="power(server, confirming()!.action)"
-                >
-                  {{ 'vps.power.' + confirming()!.action | transloco }}
-                </button>
-              } @else {
-                @for (action of actions(server); track action) {
+                @if (limits.iops && limits.mbps) {
+                  <span>
+                    {{ 'vps.diskLimits.both' | transloco: { iops: limits.iops, mbps: limits.mbps } }}
+                  </span>
+                } @else if (limits.iops) {
+                  <span>{{ 'vps.diskLimits.iops' | transloco: { iops: limits.iops } }}</span>
+                } @else if (limits.mbps) {
+                  <span>{{ 'vps.diskLimits.mbps' | transloco: { mbps: limits.mbps } }}</span>
+                }
+                @if (burstRate(limits); as burst) {
+                  <small class="disk-limits-burst">
+                    @if (limits.burstSeconds) {
+                      {{
+                        'vps.diskLimits.burstFor'
+                          | transloco: { rate: burst, seconds: limits.burstSeconds }
+                      }}
+                    } @else {
+                      {{ 'vps.diskLimits.burst' | transloco: { rate: burst } }}
+                    }
+                  </small>
+                }
+              </div>
+            }
+
+            <footer class="actions">
+              @if (confirming()?.uuid === server.HviUUID) {
+                <p class="confirm">
+                  <mat-icon>help</mat-icon>
+                  {{ 'vps.confirm.' + confirming()!.action | transloco }}
+                </p>
+                <div class="action-row two">
+                  <button matButton="outlined" type="button" (click)="confirming.set(null)">
+                    {{ 'vps.cancel' | transloco }}
+                  </button>
                   <button
-                    matButton="outlined"
+                    matButton="filled"
                     type="button"
                     [disabled]="busy() === server.HviUUID"
-                    (click)="confirming.set({ uuid: server.HviUUID, action })"
+                    (click)="power(server, confirming()!.action)"
                   >
-                    <mat-icon>{{ icon(action) }}</mat-icon>
-                    {{ 'vps.power.' + action | transloco }}
+                    {{ 'vps.power.' + confirming()!.action | transloco }}
                   </button>
-                }
+                </div>
+              } @else {
                 @if (server.Provisioned === 1) {
-                  <button matButton="outlined" type="button" (click)="metrics.set(server)">
-                    <mat-icon>monitoring</mat-icon>
-                    {{ 'vps.metrics.open' | transloco }}
-                  </button>
-                  <button matButton="outlined" type="button" (click)="network.set(server)">
-                    <mat-icon>lan</mat-icon>
-                    {{ 'vps.network.open' | transloco }}
-                  </button>
-                  <button matButton="outlined" type="button" (click)="snapshots.set(server)">
-                    <mat-icon>photo_library</mat-icon>
-                    {{ 'vps.snapshots.open' | transloco }}
-                  </button>
+                  <div class="action-row tools">
+                    <button matButton="outlined" type="button" (click)="metrics.set(server)">
+                      <mat-icon>monitoring</mat-icon>
+                      {{ 'vps.metrics.open' | transloco }}
+                    </button>
+                    <button matButton="outlined" type="button" (click)="network.set(server)">
+                      <mat-icon>lan</mat-icon>
+                      {{ 'vps.network.open' | transloco }}
+                    </button>
+                    <button matButton="outlined" type="button" (click)="snapshots.set(server)">
+                      <mat-icon>photo_library</mat-icon>
+                      {{ 'vps.snapshots.open' | transloco }}
+                    </button>
+                  </div>
                 }
-                @if (server.CanConsole === 1 && state(server) === 'running') {
-                  <button matButton="filled" type="button" (click)="console.set(server)">
-                    <mat-icon>terminal</mat-icon>
-                    {{ 'vps.openConsole' | transloco }}
-                  </button>
+                @if (actions(server).length || canConsole(server)) {
+                  <div class="action-row power">
+                    @for (action of actions(server); track action) {
+                      <button
+                        matButton="outlined"
+                        type="button"
+                        [attr.data-action]="action"
+                        [disabled]="busy() === server.HviUUID"
+                        (click)="confirming.set({ uuid: server.HviUUID, action })"
+                      >
+                        <mat-icon>{{ icon(action) }}</mat-icon>
+                        {{ 'vps.power.' + action | transloco }}
+                      </button>
+                    }
+                    @if (canConsole(server)) {
+                      <button
+                        matButton="filled"
+                        class="console"
+                        type="button"
+                        (click)="console.set(server)"
+                      >
+                        <mat-icon>terminal</mat-icon>
+                        {{ 'vps.openConsole' | transloco }}
+                      </button>
+                    }
+                  </div>
                 }
               }
-            </div>
+            </footer>
           </article>
         }
       </div>
@@ -244,104 +259,263 @@ const REFRESH_LIMIT = 24;
     }
     .servers {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-      gap: 16px;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+      gap: 20px;
+      align-items: stretch;
     }
     .server {
-      display: grid;
-      gap: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
       padding: 20px;
+      border-top: 3px solid var(--border);
+    }
+    .server[data-state='running'] {
+      border-top-color: var(--success);
+    }
+    .server[data-state='held'] {
+      border-top-color: var(--danger);
+    }
+    .server[data-state='pending'] {
+      border-top-color: var(--warning);
     }
     .head {
       display: flex;
       align-items: center;
       gap: 14px;
+      min-width: 0;
+    }
+    .icon-badge {
+      flex: none;
+      width: 44px;
+      height: 44px;
     }
     .name {
+      display: grid;
+      gap: 6px;
       flex: 1 1 auto;
       min-width: 0;
     }
     h2 {
       margin: 0;
-      overflow-wrap: anywhere;
-      font-size: 17px;
+      overflow: hidden;
+      font-size: 16px;
       font-weight: 650;
+      line-height: 1.25;
+      letter-spacing: 0.01em;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
-    small,
-    .hint,
-    dt {
+    .meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .plan {
+      overflow: hidden;
       color: var(--muted);
-    }
-    .hint {
-      margin: 0;
-      font-size: 13px;
+      font-size: 12px;
+      font-weight: 550;
+      letter-spacing: 0.04em;
+      text-overflow: ellipsis;
+      text-transform: uppercase;
+      white-space: nowrap;
     }
     .state {
-      padding: 4px 10px;
+      display: inline-flex;
+      flex: none;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 10px 2px 8px;
       border-radius: 999px;
       font-size: 12px;
       font-weight: 600;
       white-space: nowrap;
-      background: var(--mat-sys-surface-container-high);
+      color: var(--muted);
+      background: var(--neutral-container);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
     }
     .state[data-state='running'] {
-      color: var(--mat-sys-on-primary-container);
-      background: var(--mat-sys-primary-container);
+      color: var(--success);
+      background: var(--success-container);
+    }
+    .state[data-state='pending'] {
+      color: var(--warning);
+      background: var(--warning-container);
     }
     .state[data-state='held'] {
-      color: var(--mat-sys-on-error-container);
-      background: var(--mat-sys-error-container);
+      color: var(--danger);
+      background: var(--danger-container);
     }
-    dl {
-      display: grid;
-      grid-template-columns: auto 1fr;
-      align-items: center;
-      gap: 6px 12px;
+    .hint {
+      display: flex;
+      gap: 8px;
       margin: 0;
+      padding: 10px 12px;
+      border-radius: 10px;
+      color: var(--danger);
+      background: var(--danger-container);
+      font-size: 13px;
+      line-height: 1.4;
+    }
+    .hint mat-icon {
+      flex: none;
+      font-size: 18px;
+      width: 18px;
+      height: 18px;
+    }
+    .specs {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface-muted);
+    }
+    .spec {
+      display: grid;
+      justify-items: center;
+      gap: 2px;
+      padding: 12px 6px;
+      text-align: center;
+      min-width: 0;
+    }
+    .spec + .spec {
+      border-left: 1px solid var(--border);
+    }
+    .spec mat-icon {
+      color: var(--mat-sys-primary);
+      font-size: 20px;
+      width: 20px;
+      height: 20px;
+    }
+    .spec strong {
+      font-size: 16px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+    .spec span {
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .details {
+      display: grid;
+      margin: 0;
+    }
+    .row {
+      display: grid;
+      grid-template-columns: 112px minmax(0, 1fr);
+      align-items: center;
+      min-height: 40px;
+      gap: 12px;
+    }
+    .row + .row {
+      border-top: 1px dashed var(--border);
+    }
+    dt {
+      color: var(--muted);
+      font-size: 13px;
+      white-space: nowrap;
     }
     dd {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: 4px 10px;
+      justify-content: space-between;
+      gap: 4px;
       margin: 0;
       min-width: 0;
     }
-    .disk-limits-label {
-      align-self: start;
-    }
-    .disk-limits {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 2px;
-    }
-    .disk-limits-burst {
-      font-size: 12px;
-    }
     code {
-      overflow-wrap: anywhere;
+      overflow: hidden;
+      font-size: 13px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
       user-select: all;
     }
-    .actions {
+    .copy {
+      flex: none;
+      --mat-icon-button-state-layer-size: 32px;
+      width: 32px;
+      height: 32px;
+      padding: 6px;
+    }
+    .copy mat-icon {
+      font-size: 18px;
+      width: 18px;
+      height: 18px;
+    }
+    .disk-limits {
+      display: grid;
+      gap: 2px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--surface-muted);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .disk-limits-label {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      justify-content: flex-end;
+      gap: 6px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .disk-limits-label mat-icon {
+      font-size: 16px;
+      width: 16px;
+      height: 16px;
+    }
+    .disk-limits-burst {
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .actions {
+      display: grid;
+      gap: 8px;
+      margin-top: auto;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+    }
+    .action-row {
+      display: grid;
+      grid-auto-columns: minmax(0, 1fr);
+      grid-auto-flow: column;
       gap: 8px;
     }
+    .action-row button {
+      min-width: 0;
+      --mat-button-outlined-horizontal-padding: 10px;
+      --mat-button-filled-horizontal-padding: 10px;
+      --mat-button-outlined-icon-spacing: 6px;
+      --mat-button-filled-icon-spacing: 6px;
+    }
     .confirm {
-      flex: 1 1 100%;
+      display: flex;
+      gap: 8px;
+      margin: 0;
       font-size: 13px;
+      line-height: 1.4;
+    }
+    .confirm mat-icon {
+      flex: none;
+      color: var(--warning);
+      font-size: 18px;
+      width: 18px;
+      height: 18px;
     }
     @media (max-width: 600px) {
-      .servers {
+      .action-row.tools {
+        grid-auto-flow: row;
         grid-template-columns: 1fr;
-      }
-      .actions {
-        justify-content: stretch;
-      }
-      .actions button {
-        flex: 1 1 auto;
       }
     }
   `,
@@ -377,6 +551,15 @@ export class VpsPageComponent {
 
   memory(server: VpsServer): string | null {
     return memoryLabel(server.MemoryMb);
+  }
+
+  /** Addresses and login of a server, each with a copy button, in a fixed order. */
+  addresses(server: VpsServer): { label: string; value: string }[] {
+    return addressRows(server);
+  }
+
+  canConsole(server: VpsServer): boolean {
+    return server.CanConsole === 1 && serverState(server) === 'running';
   }
 
   diskLimits(server: VpsServer): VpsDiskLimitsView | null {

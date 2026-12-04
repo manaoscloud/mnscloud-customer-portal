@@ -392,3 +392,16 @@ export type VpsPortForward = {
   HostingVpsInstanceHviUUID?: string | null;
   InstanceName?: string | null;
 };
+
+/** Address and login rows of a server card, in display order; empty values are left out. */
+export function addressRows(server: VpsServer): { label: string; value: string }[] {
+  const rows: [string, string | null][] = [
+    ['vps.publicIpv4', server.PublicIpv4],
+    ['vps.publicIpv6', server.PublicIpv6],
+    ['vps.privateIpv4', server.PrivateIpv4],
+    ['vps.user', server.Username],
+  ];
+  return rows
+    .filter((row): row is [string, string] => !!row[1])
+    .map(([label, value]) => ({ label, value }));
+}

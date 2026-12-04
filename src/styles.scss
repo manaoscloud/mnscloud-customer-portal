@@ -396,6 +396,10 @@ mcp-connection-test-page {
   flex-direction: column;
   min-width: 0;
   background: var(--surface-muted);
+  // Material gives the content z-index 1, below the side menu: a full-screen panel opened from a
+  // page (console, metrics, dialogs with position: fixed) was painted under the menu. Without its
+  // own stacking context the panels stack against the menu and cover the whole window.
+  z-index: auto;
 }
 
 .topbar.mat-toolbar {
