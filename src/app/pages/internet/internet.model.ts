@@ -118,13 +118,14 @@ export type CustomerPortalIspTrustUnlockResult = {
   reason: string;
 };
 
-const KNOWN_ISP_PORTAL_ERRORS: ReadonlyArray<readonly [string, string]> = [
+const KNOWN_ISP_PORTAL_ERRORS: ReadonlyMap<string, string> = new Map([
   ['ISP portal suspension is disabled', 'internet.errors.portalSuspensionDisabled'],
   ['ISP portal suspension is not available', 'internet.errors.portalSuspensionNotAvailable'],
   ['ISP customer suspension window is invalid', 'internet.errors.suspensionWindowInvalid'],
   ['Invalid ISP hold window', 'internet.errors.suspensionWindowInvalid'],
   ['ISP subscription is not active', 'internet.errors.subscriptionNotActive'],
   ['ISP subscription not found', 'internet.errors.subscriptionNotFound'],
+  ['Internet subscription not found or not published', 'internet.errors.subscriptionNotFound'],
   ['ISP subscription hold not found', 'internet.errors.suspensionNotFound'],
   ['ISP hold is already closed', 'internet.errors.suspensionAlreadyClosed'],
   ['ISP billing notice period not elapsed', 'internet.errors.billingNoticeNotElapsed'],
@@ -134,10 +135,12 @@ const KNOWN_ISP_PORTAL_ERRORS: ReadonlyArray<readonly [string, string]> = [
   ['ISP trust unlock is already active', 'internet.errors.trustUnlockAlreadyActive'],
   ['ISP trust unlock limit reached', 'internet.errors.trustUnlockLimitReached'],
   ['ISP trust unlock reason is required', 'internet.errors.trustUnlockReasonRequired'],
-  ['Internet portal access is unavailable', 'internet.errors.portalUnavailable'],
+  ['Internet portal access is unavailable', 'internet.errors.permissionDenied'],
   ['Customer portal session is unavailable', 'internet.errors.portalUnavailable'],
   ['ISP permission is required', 'internet.errors.permissionDenied'],
-];
+]);
+
+export const MAX_SUSPEND_START_AHEAD_DAYS = 30;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
@@ -297,18 +300,61 @@ export function noticeKindKey(kind: string | null | undefined): string {
 export function mapIspPortalErrorKey(error: unknown, fallbackKey: string): string {
   const message =
     error instanceof Error ? error.message : typeof error === 'string' ? error : '';
-  if (message) {
-    const lower = message.toLowerCase();
-    for (const [needle, key] of KNOWN_ISP_PORTAL_ERRORS) {
-      if (lower.includes(needle.toLowerCase())) {
-        return key;
-      }
+  const trimmed = message.trim();
+  if (trimmed) {
+    const mapped = KNOWN_ISP_PORTAL_ERRORS.get(trimmed);
+    if (mapped) {
+      return mapped;
     }
   }
   if (error instanceof ApiError && error.status === 403) {
     return 'internet.errors.permissionDenied';
   }
   return fallbackKey;
+}
+
+export function formatLocalDateInput(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function addLocalDays(date: Date, days: number): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
+}
+
+export function parseLocalDateInput(value: string): Date | null {
+  const trimmed = value.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+  if (
+    Number.isNaN(date.getTime()) ||
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return null;
+  }
+  return date;
+}
+
+export function isSuspensionStartDateValid(
+  startDate: string,
+  todayDate: string,
+  maxAheadDays = MAX_SUSPEND_START_AHEAD_DAYS,
+): boolean {
+  const trimmed = startDate.trim();
+  if (!trimmed) return true;
+  const chosen = parseLocalDateInput(trimmed);
+  const today = parseLocalDateInput(todayDate);
+  if (!chosen || !today) return false;
+  const maxDate = addLocalDays(today, maxAheadDays);
+  return chosen.getTime() >= today.getTime() && chosen.getTime() <= maxDate.getTime();
 }
 
 export function parsePortalDate(value: string | null | undefined): Date | null {
@@ -328,15 +374,24 @@ export function buildSuspensionRequestBody(
   days: number,
   startDate: string,
   todayDate: string,
-): CustomerPortalIspSuspensionRequest {
+): CustomerPortalIspSuspensionRequest | null {
   const trimmed = startDate.trim();
-  if (!trimmed || trimmed === todayDate) {
+  if (!trimmed) {
     return { days };
   }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-    return { startsAt: `${trimmed}T00:00:00.000Z`, days };
+  const chosen = parseLocalDateInput(trimmed);
+  const today = parseLocalDateInput(todayDate);
+  if (!chosen || !today) {
+    return null;
   }
-  return { startsAt: trimmed, days };
+  const maxDate = addLocalDays(today, MAX_SUSPEND_START_AHEAD_DAYS);
+  if (chosen.getTime() < today.getTime() || chosen.getTime() > maxDate.getTime()) {
+    return null;
+  }
+  if (chosen.getTime() === today.getTime()) {
+    return { days };
+  }
+  return { startsAt: chosen.toISOString(), days };
 }
 
 export function speedLabel(kbps: number | null | undefined): string {

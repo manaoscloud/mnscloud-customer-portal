@@ -17,8 +17,12 @@ import {
   type CustomerPortalIspSubscriptionStatus,
   type CustomerPortalIspSuspensionResult,
   type CustomerPortalIspTrustUnlockResult,
+  MAX_SUSPEND_START_AHEAD_DAYS,
+  addLocalDays,
   buildSuspensionRequestBody,
   canRequestSuspension,
+  formatLocalDateInput,
+  isSuspensionStartDateValid,
   mapIspPortalErrorKey,
   normalizeNotice,
   normalizeSubscriptionStatus,
@@ -316,7 +320,9 @@ import {
                 <mat-icon>notifications</mat-icon>
                 {{ 'internet.noticesTitle' | transloco }}
               </h3>
-              @if ((notices()[sub.subscriptionUUID] ?? []).length === 0) {
+              @if (noticesError()[sub.subscriptionUUID]) {
+                <p class="notices-error" role="alert">{{ 'internet.noticesLoadError' | transloco }}</p>
+              } @else if ((notices()[sub.subscriptionUUID] ?? []).length === 0) {
                 <p class="notices-empty">{{ 'internet.noticesEmpty' | transloco }}</p>
               } @else {
                 <ul class="notices-list">
@@ -423,8 +429,9 @@ import {
                 class="field-input"
                 type="date"
                 [min]="todayDateInput()"
+                [max]="maxSuspendStartDateInput()"
                 [value]="suspendStartDate()"
-                (input)="suspendStartDate.set($any($event.target).value)"
+                (input)="onSuspendStartDateInput($any($event.target).value)"
               />
               <small class="field-hint">{{ 'internet.suspendStartDateHint' | transloco }}</small>
             </div>
@@ -450,7 +457,13 @@ import {
 
             <p class="consent-box">{{ 'internet.suspendConsent' | transloco }}</p>
 
-            @if (actionErrorKey()) {
+            @if (!isSuspendStartDateValid()) {
+              <p class="form-error" role="alert">
+                {{ 'internet.errors.suspendStartDateInvalid' | transloco }}
+              </p>
+            } @else if (
+              actionErrorKey() && actionErrorKey() !== 'internet.errors.suspendStartDateInvalid'
+            ) {
               <p class="form-error" role="alert">{{ actionErrorKey()! | transloco }}</p>
             }
 
@@ -462,7 +475,7 @@ import {
                 matButton="filled"
                 type="button"
                 (click)="submitSuspend()"
-                [disabled]="suspending() || !isSuspendDaysValid()"
+                [disabled]="suspending() || !isSuspendDaysValid() || !isSuspendStartDateValid()"
               >
                 {{ 'internet.suspendSubmit' | transloco }}
               </button>
@@ -813,6 +826,15 @@ import {
       font-size: 13px;
       color: var(--muted);
     }
+    .notices-error,
+    .form-error {
+      margin: 8px 0 0 0;
+      font-size: 13px;
+      color: var(--mat-sys-error);
+    }
+    .notices-error {
+      margin: 0;
+    }
     .notices-list {
       list-style: none;
       margin: 0;
@@ -846,6 +868,7 @@ export class InternetPageComponent {
   readonly subscriptions = signal<CustomerPortalIspSubscription[]>([]);
   readonly statuses = signal<Record<string, CustomerPortalIspSubscriptionStatus>>({});
   readonly notices = signal<Record<string, CustomerPortalIspNotice[]>>({});
+  readonly noticesError = signal<Record<string, boolean>>({});
   readonly loading = signal(false);
   readonly error = signal(false);
   readonly actionErrorKey = signal<string | null>(null);
@@ -925,6 +948,7 @@ export class InternetPageComponent {
   }
 
   async loadNotices(uuid: string): Promise<void> {
+    this.noticesError.update((prev) => ({ ...prev, [uuid]: false }));
     try {
       const response = await this.api.get<ApiEnvelope<{ items: unknown[] }>>(
         `customer-portal/isp/subscriptions/${uuid}/notices?limit=20&offset=0`,
@@ -935,7 +959,7 @@ export class InternetPageComponent {
         .filter((item): item is CustomerPortalIspNotice => item !== null);
       this.notices.update((prev) => ({ ...prev, [uuid]: items }));
     } catch {
-      // notices unavailable
+      this.noticesError.update((prev) => ({ ...prev, [uuid]: true }));
     }
   }
 
@@ -958,20 +982,31 @@ export class InternetPageComponent {
   }
 
   todayDateInput(): string {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
+    return formatLocalDateInput(new Date());
+  }
+
+  maxSuspendStartDateInput(): string {
+    return formatLocalDateInput(addLocalDays(new Date(), MAX_SUSPEND_START_AHEAD_DAYS));
   }
 
   suspendMaxDaysFor(uuid: string): number {
     return this.statuses()[uuid]?.suspendMaxDays ?? 120;
   }
 
+  onSuspendStartDateInput(raw: string): void {
+    this.suspendStartDate.set(raw);
+    if (this.actionErrorKey() === 'internet.errors.suspendStartDateInvalid') {
+      this.actionErrorKey.set(null);
+    }
+  }
+
   onSuspendDaysInput(raw: string): void {
     const parsed = Number(raw);
     this.suspendDays.set(Number.isFinite(parsed) ? parsed : 0);
+  }
+
+  isSuspendStartDateValid(): boolean {
+    return isSuspensionStartDateValid(this.suspendStartDate(), this.todayDateInput());
   }
 
   isSuspendDaysValid(): boolean {
@@ -994,14 +1029,18 @@ export class InternetPageComponent {
   async submitSuspend(): Promise<void> {
     const sub = this.suspendSub();
     if (!sub || !this.isSuspendDaysValid()) return;
+    const payload = buildSuspensionRequestBody(
+      this.suspendDays(),
+      this.suspendStartDate(),
+      this.todayDateInput(),
+    );
+    if (!payload) {
+      this.actionErrorKey.set('internet.errors.suspendStartDateInvalid');
+      return;
+    }
     this.suspending.set(true);
     this.actionErrorKey.set(null);
     try {
-      const payload = buildSuspensionRequestBody(
-        this.suspendDays(),
-        this.suspendStartDate(),
-        this.todayDateInput(),
-      );
       const response = await this.api.post<ApiEnvelope<{ item?: unknown }>>(
         `customer-portal/isp/subscriptions/${sub.subscriptionUUID}/suspension`,
         payload,
