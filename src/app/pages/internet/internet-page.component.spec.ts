@@ -3,11 +3,20 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { TranslocoTestingModule } from '@jsverse/transloco';
 import en from '../../../../public/i18n/en-US.json';
-import { ApiService } from '../../services/api.service';
+import { ApiError, ApiService } from '../../services/api.service';
 import { InternetPageComponent } from './internet-page.component';
 import {
   type CustomerPortalIspSubscription,
   type CustomerPortalIspSubscriptionStatus,
+  addLocalDays,
+  buildSuspensionRequestBody,
+  canRequestSuspension,
+  formatLocalDateInput,
+  isSuspensionStartDateValid,
+  mapIspPortalErrorKey,
+  normalizeNotice,
+  normalizeSubscriptionStatus,
+  noticeKindKey,
   speedLabel,
   trafficLabel,
 } from './internet.model';
@@ -54,6 +63,196 @@ describe('internet model', () => {
     expect(trafficLabel(0)).toBe('0 GB');
     expect(trafficLabel(42949672960)).toBe('40.0 GB');
   });
+
+  it('normalizes PascalCase and camelCase status payloads and checks suspension eligibility', () => {
+    const pascal = normalizeSubscriptionStatus({
+      ...STATUS,
+      SuspendEnabled: 1,
+      SuspendMaxDays: 90,
+      SuspendAvailable: 1,
+      ActiveSuspension: null,
+      BillingBlockFrom: '2026-12-20T00:00:00Z',
+    });
+    expect(pascal.suspendEnabled).toBe(1);
+    expect(pascal.suspendMaxDays).toBe(90);
+    expect(pascal.suspendAvailable).toBe(1);
+    expect(pascal.billingBlockFrom).toBe('2026-12-20T00:00:00Z');
+    expect(canRequestSuspension(pascal)).toBe(true);
+
+    const withActive = normalizeSubscriptionStatus({
+      ...STATUS,
+      SuspendEnabled: 1,
+      SuspendAvailable: 1,
+      ActiveSuspension: {
+        HoldUUID: 'hold-1',
+        Protocol: 'BLQ-1111-2222-3333',
+        StartsAt: '2026-12-06T00:00:00Z',
+        EndsAt: '2026-12-21T00:00:00Z',
+        State: 'active',
+      },
+    });
+    expect(withActive.activeSuspension?.holdUUID).toBe('hold-1');
+    expect(withActive.activeSuspension?.protocol).toBe('BLQ-1111-2222-3333');
+    expect(canRequestSuspension(withActive)).toBe(false);
+
+    expect(
+      canRequestSuspension(normalizeSubscriptionStatus({ ...STATUS, suspendEnabled: 0, suspendAvailable: 1 })),
+    ).toBe(false);
+    expect(
+      canRequestSuspension(normalizeSubscriptionStatus({ ...STATUS, suspendEnabled: 1, suspendAvailable: 0 })),
+    ).toBe(false);
+  });
+
+  it('normalizes notices and maps notice kinds', () => {
+    const notice = normalizeNotice(
+      {
+        NoticeUUID: 'not-1',
+        Kind: 'billing_notice',
+        Protocol: 'AVS-1234-5678-9012',
+        SentAt: '2026-12-05T12:00:00Z',
+      },
+      0,
+    );
+    expect(notice).toEqual({
+      noticeUUID: 'not-1',
+      kind: 'billing_notice',
+      protocol: 'AVS-1234-5678-9012',
+      date: '2026-12-05T12:00:00Z',
+      holdReason: null,
+      startsAt: null,
+      endsAt: null,
+    });
+    expect(noticeKindKey('billing_notice')).toBe('internet.noticeKind.billing_notice');
+    expect(noticeKindKey('hold_started')).toBe('internet.noticeKind.hold_started');
+    expect(noticeKindKey('hold_released')).toBe('internet.noticeKind.hold_released');
+    expect(noticeKindKey('suspension_requested')).toBe('internet.noticeKind.suspension_requested');
+    expect(noticeKindKey('something_else')).toBe('internet.noticeKind.unknown');
+  });
+
+  it('builds suspension request payload with local midnight converted to ISO UTC and validates start date bounds', () => {
+    expect(buildSuspensionRequestBody(15, '', '2026-12-06')).toEqual({ days: 15 });
+    expect(buildSuspensionRequestBody(15, '   ', '2026-12-06')).toEqual({ days: 15 });
+    expect(buildSuspensionRequestBody(15, '2026-12-06', '2026-12-06')).toEqual({ days: 15 });
+
+    const expectedMid = new Date(2026, 11, 15).toISOString();
+    expect(expectedMid).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(buildSuspensionRequestBody(30, '2026-12-15', '2026-12-06')).toEqual({
+      startsAt: expectedMid,
+      days: 30,
+    });
+
+    // Exact upper boundary: today + 30 days (2026-12-06 + 30 = 2027-01-05)
+    const expectedMax = new Date(2027, 0, 5).toISOString();
+    expect(isSuspensionStartDateValid('2027-01-05', '2026-12-06')).toBe(true);
+    expect(buildSuspensionRequestBody(10, '2027-01-05', '2026-12-06')).toEqual({
+      startsAt: expectedMax,
+      days: 10,
+    });
+
+    // Rejects past dates, dates > today + 30 days, non-date strings, and invalid calendar dates
+    expect(isSuspensionStartDateValid('2026-12-05', '2026-12-06')).toBe(false);
+    expect(buildSuspensionRequestBody(15, '2026-12-05', '2026-12-06')).toBeNull();
+
+    expect(isSuspensionStartDateValid('2027-01-06', '2026-12-06')).toBe(false);
+    expect(buildSuspensionRequestBody(15, '2027-01-06', '2026-12-06')).toBeNull();
+
+    expect(isSuspensionStartDateValid('not-a-date', '2026-12-06')).toBe(false);
+    expect(buildSuspensionRequestBody(15, 'not-a-date', '2026-12-06')).toBeNull();
+
+    expect(isSuspensionStartDateValid('2026-12-15T00:00:00Z', '2026-12-06')).toBe(false);
+    expect(buildSuspensionRequestBody(15, '2026-12-15T00:00:00Z', '2026-12-06')).toBeNull();
+
+    expect(isSuspensionStartDateValid('2026-02-30', '2026-02-10')).toBe(false);
+    expect(buildSuspensionRequestBody(15, '2026-02-30', '2026-02-10')).toBeNull();
+  });
+
+  it('maps exact trimmed allowlisted API errors to i18n keys without substring matching or leaking raw text', () => {
+    expect(
+      mapIspPortalErrorKey(
+        new ApiError('  ISP portal suspension is disabled  ', 403),
+        'internet.errors.suspensionFailed',
+      ),
+    ).toBe('internet.errors.portalSuspensionDisabled');
+    expect(
+      mapIspPortalErrorKey(
+        new ApiError('ISP portal suspension is not available', 409),
+        'internet.errors.suspensionFailed',
+      ),
+    ).toBe('internet.errors.portalSuspensionNotAvailable');
+    expect(
+      mapIspPortalErrorKey(
+        new ApiError('ISP customer suspension window is invalid', 400),
+        'internet.errors.suspensionFailed',
+      ),
+    ).toBe('internet.errors.suspensionWindowInvalid');
+    expect(
+      mapIspPortalErrorKey(
+        new ApiError('ISP hold is already closed', 409),
+        'internet.errors.endSuspensionFailed',
+      ),
+    ).toBe('internet.errors.suspensionAlreadyClosed');
+    expect(
+      mapIspPortalErrorKey(
+        new ApiError('ISP trust unlock limit reached', 409),
+        'internet.errors.trustUnlockFailed',
+      ),
+    ).toBe('internet.errors.trustUnlockLimitReached');
+    expect(
+      mapIspPortalErrorKey(
+        new ApiError('ISP trust unlock is disabled', 403),
+        'internet.errors.trustUnlockFailed',
+      ),
+    ).toBe('internet.errors.trustUnlockDisabled');
+    expect(
+      mapIspPortalErrorKey(
+        new ApiError('ISP trust unlock requires a dunning block', 400),
+        'internet.errors.trustUnlockFailed',
+      ),
+    ).toBe('internet.errors.trustUnlockRequiresDunning');
+    expect(
+      mapIspPortalErrorKey(
+        new ApiError('ISP trust unlock is already active', 409),
+        'internet.errors.trustUnlockFailed',
+      ),
+    ).toBe('internet.errors.trustUnlockAlreadyActive');
+    expect(
+      mapIspPortalErrorKey(
+        new ApiError('Internet portal access is unavailable', 400),
+        'internet.errors.suspensionFailed',
+      ),
+    ).toBe('internet.errors.permissionDenied');
+    expect(
+      mapIspPortalErrorKey(
+        new ApiError('Internet subscription not found or not published', 404),
+        'internet.errors.suspensionFailed',
+      ),
+    ).toBe('internet.errors.subscriptionNotFound');
+    expect(
+      mapIspPortalErrorKey(
+        new ApiError('Forbidden', 403),
+        'internet.errors.suspensionFailed',
+      ),
+    ).toBe('internet.errors.permissionDenied');
+    // Must not match by substring
+    expect(
+      mapIspPortalErrorKey(
+        new ApiError('Prefix: ISP portal suspension is disabled (details)', 400),
+        'internet.errors.suspensionFailed',
+      ),
+    ).toBe('internet.errors.suspensionFailed');
+    expect(
+      mapIspPortalErrorKey(
+        new ApiError('Internal SQL trace: ISP subscription not found', 500),
+        'internet.errors.suspensionFailed',
+      ),
+    ).toBe('internet.errors.suspensionFailed');
+    expect(
+      mapIspPortalErrorKey(
+        new ApiError('Internal SQL trace should never appear', 500),
+        'internet.errors.suspensionFailed',
+      ),
+    ).toBe('internet.errors.suspensionFailed');
+  });
 });
 
 describe('InternetPageComponent', () => {
@@ -64,6 +263,9 @@ describe('InternetPageComponent', () => {
     apiGet = vi.fn().mockImplementation((path: string) => {
       if (path.includes('/status')) {
         return Promise.resolve({ data: { status: STATUS } });
+      }
+      if (path.includes('/notices')) {
+        return Promise.resolve({ data: { items: [] } });
       }
       return Promise.resolve({ data: { items: [SUBSCRIPTION] } });
     });
@@ -209,5 +411,308 @@ describe('InternetPageComponent', () => {
     // Direct submitChangePlan must early-return and not invoke apiPost
     await component.submitChangePlan();
     expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it('shows temporary suspension action when enabled and available, validates days, submits request, and displays protocol', async () => {
+    apiGet.mockImplementation((path: string) => {
+      if (path.includes('/status')) {
+        return Promise.resolve({
+          data: {
+            status: {
+              ...STATUS,
+              SuspendEnabled: 1,
+              SuspendMaxDays: 60,
+              SuspendAvailable: 1,
+              ActiveSuspension: null,
+              BillingBlockFrom: null,
+            },
+          },
+        });
+      }
+      if (path.includes('/notices')) {
+        return Promise.resolve({ data: { items: [] } });
+      }
+      return Promise.resolve({ data: { items: [SUBSCRIPTION] } });
+    });
+    apiPost.mockResolvedValue({
+      data: {
+        item: {
+          HoldUUID: 'hold-99',
+          Protocol: 'BLQ-1234-5678-9999',
+          StartsAt: '2026-12-10T00:00:00Z',
+          EndsAt: '2026-12-30T00:00:00Z',
+          State: 'scheduled',
+        },
+      },
+    });
+
+    const fixture = TestBed.createComponent(InternetPageComponent);
+    const component = fixture.componentInstance;
+    await component.load();
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.textContent).toContain('Temporarily suspend');
+
+    component.openSuspend(SUBSCRIPTION);
+    fixture.detectChanges();
+    expect(compiled.textContent).toContain(
+      'The service remains suspended during the period; billing follows your contract rules',
+    );
+
+    // Rejects days outside 1..SuspendMaxDays
+    component.onSuspendDaysInput('0');
+    expect(component.isSuspendDaysValid()).toBe(false);
+    await component.submitSuspend();
+    expect(apiPost).not.toHaveBeenCalled();
+
+    component.onSuspendDaysInput('61');
+    expect(component.isSuspendDaysValid()).toBe(false);
+    await component.submitSuspend();
+    expect(apiPost).not.toHaveBeenCalled();
+
+    // Rejects invalid start dates (past, > 30 days ahead, non-date string) with client validation message and no request
+    const yesterdayStr = formatLocalDateInput(addLocalDays(new Date(), -1));
+    const tooFarStr = formatLocalDateInput(addLocalDays(new Date(), 31));
+    component.onSuspendDaysInput('20');
+    for (const invalidDate of [yesterdayStr, tooFarStr, 'not-a-date']) {
+      component.onSuspendStartDateInput(invalidDate);
+      expect(component.isSuspendStartDateValid()).toBe(false);
+      await component.submitSuspend();
+      fixture.detectChanges();
+      expect(apiPost).not.toHaveBeenCalled();
+      expect(component.actionErrorKey()).toBe('internet.errors.suspendStartDateInvalid');
+      expect(compiled.textContent).toContain(
+        'Enter a start date between today and the next 30 days.',
+      );
+    }
+
+    // Valid future start date and days: sends local midnight converted to ISO UTC
+    const futureDate = addLocalDays(new Date(), 4);
+    const futureDateStr = formatLocalDateInput(futureDate);
+    const expectedStartsAt = new Date(
+      futureDate.getFullYear(),
+      futureDate.getMonth(),
+      futureDate.getDate(),
+    ).toISOString();
+    component.onSuspendStartDateInput(futureDateStr);
+    component.onSuspendDaysInput('20');
+    expect(component.isSuspendStartDateValid()).toBe(true);
+    expect(component.isSuspendDaysValid()).toBe(true);
+
+    await component.submitSuspend();
+
+    expect(apiPost).toHaveBeenCalledWith('customer-portal/isp/subscriptions/sub-1/suspension', {
+      startsAt: expectedStartsAt,
+      days: 20,
+    });
+    expect(component.suspensionResult()?.protocol).toBe('BLQ-1234-5678-9999');
+
+    fixture.detectChanges();
+    expect(compiled.textContent).toContain('BLQ-1234-5678-9999');
+  });
+
+  it('renders active suspension card and ends suspension after confirmation', async () => {
+    apiGet.mockImplementation((path: string) => {
+      if (path.includes('/status')) {
+        return Promise.resolve({
+          data: {
+            status: {
+              ...STATUS,
+              SuspendEnabled: 1,
+              SuspendMaxDays: 120,
+              SuspendAvailable: 0,
+              ActiveSuspension: {
+                HoldUUID: 'hold-42',
+                Protocol: 'BLQ-4242-0000-1111',
+                StartsAt: '2026-12-06T00:00:00Z',
+                EndsAt: '2026-12-26T00:00:00Z',
+                State: 'active',
+              },
+            },
+          },
+        });
+      }
+      if (path.includes('/notices')) {
+        return Promise.resolve({ data: { items: [] } });
+      }
+      return Promise.resolve({ data: { items: [SUBSCRIPTION] } });
+    });
+    apiPost.mockResolvedValue({ data: { ok: true } });
+
+    const fixture = TestBed.createComponent(InternetPageComponent);
+    const component = fixture.componentInstance;
+    await component.load();
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.textContent).toContain('BLQ-4242-0000-1111');
+    expect(compiled.textContent).toContain('End suspension');
+    expect(compiled.textContent).not.toContain('Temporarily suspend');
+
+    const active = component.statuses()['sub-1']?.activeSuspension!;
+    component.openEndSuspension(SUBSCRIPTION, active);
+    fixture.detectChanges();
+    expect(compiled.textContent).toContain('End temporary suspension');
+
+    await component.confirmEndSuspension();
+
+    expect(apiPost).toHaveBeenCalledWith(
+      'customer-portal/isp/subscriptions/sub-1/suspension/hold-42/end',
+      {},
+    );
+    expect(component.endSuspensionSuccess()).toBe(true);
+  });
+
+  it('renders billing block banner and notices section', async () => {
+    apiGet.mockImplementation((path: string) => {
+      if (path.includes('/status')) {
+        return Promise.resolve({
+          data: {
+            status: {
+              ...STATUS,
+              BillingBlockFrom: '2026-12-20T00:00:00Z',
+            },
+          },
+        });
+      }
+      if (path.includes('/notices')) {
+        return Promise.resolve({
+          data: {
+            items: [
+              {
+                noticeUUID: 'n-1',
+                kind: 'billing_notice',
+                protocol: 'AVS-1000-2000-3000',
+                date: '2026-12-05T10:00:00Z',
+              },
+              {
+                noticeUUID: 'n-2',
+                kind: 'suspension_requested',
+                protocol: 'BLQ-9000-8000-7000',
+                date: '2026-12-06T12:00:00Z',
+              },
+            ],
+          },
+        });
+      }
+      return Promise.resolve({ data: { items: [SUBSCRIPTION] } });
+    });
+
+    const fixture = TestBed.createComponent(InternetPageComponent);
+    await fixture.componentInstance.load();
+    fixture.detectChanges();
+
+    expect(apiGet).toHaveBeenCalledWith(
+      'customer-portal/isp/subscriptions/sub-1/notices?limit=20&offset=0',
+    );
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.textContent).toContain('Payment overdue: service may be suspended starting on');
+    expect(compiled.textContent).toContain('Notices');
+    expect(compiled.textContent).toContain('Billing notice');
+    expect(compiled.textContent).toContain('AVS-1000-2000-3000');
+    expect(compiled.textContent).toContain('Suspension requested');
+    expect(compiled.textContent).toContain('BLQ-9000-8000-7000');
+  });
+
+  it('shows notices load error line instead of empty message when loadNotices fails', async () => {
+    apiGet.mockImplementation((path: string) => {
+      if (path.includes('/status')) {
+        return Promise.resolve({ data: { status: STATUS } });
+      }
+      if (path.includes('/notices')) {
+        return Promise.reject(new ApiError('Internal error', 500));
+      }
+      return Promise.resolve({ data: { items: [SUBSCRIPTION] } });
+    });
+
+    const fixture = TestBed.createComponent(InternetPageComponent);
+    const component = fixture.componentInstance;
+    await component.load();
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(component.noticesError()['sub-1']).toBe(true);
+    expect(compiled.textContent).toContain('Could not load notices.');
+    expect(compiled.textContent).not.toContain('No notices recorded.');
+
+    // Recovers when a subsequent load succeeds
+    apiGet.mockImplementation((path: string) => {
+      if (path.includes('/status')) {
+        return Promise.resolve({ data: { status: STATUS } });
+      }
+      if (path.includes('/notices')) {
+        return Promise.resolve({ data: { items: [] } });
+      }
+      return Promise.resolve({ data: { items: [SUBSCRIPTION] } });
+    });
+    await component.loadNotices('sub-1');
+    fixture.detectChanges();
+
+    expect(component.noticesError()['sub-1']).toBe(false);
+    expect(compiled.textContent).toContain('No notices recorded.');
+    expect(compiled.textContent).not.toContain('Could not load notices.');
+  });
+
+  it('shows mapped translated errors for suspension and trust unlock failures', async () => {
+    apiGet.mockImplementation((path: string) => {
+      if (path.includes('/status')) {
+        return Promise.resolve({
+          data: {
+            status: {
+              ...STATUS,
+              SuspendEnabled: 1,
+              SuspendMaxDays: 120,
+              SuspendAvailable: 1,
+            },
+          },
+        });
+      }
+      if (path.includes('/notices')) {
+        return Promise.resolve({ data: { items: [] } });
+      }
+      return Promise.resolve({ data: { items: [{ ...SUBSCRIPTION, dunningBlocked: 1 }] } });
+    });
+
+    const fixture = TestBed.createComponent(InternetPageComponent);
+    const component = fixture.componentInstance;
+    await component.load();
+    fixture.detectChanges();
+
+    apiPost.mockRejectedValueOnce(new ApiError('ISP trust unlock limit reached', 409));
+    await component.unlock({ ...SUBSCRIPTION, dunningBlocked: 1 });
+    fixture.detectChanges();
+    expect(component.actionErrorKey()).toBe('internet.errors.trustUnlockLimitReached');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+      'You have reached the trust unlock limit for the last 30 days.',
+    );
+
+    component.openSuspend(SUBSCRIPTION);
+    component.onSuspendDaysInput('15');
+    apiPost.mockRejectedValueOnce(new ApiError('ISP portal suspension is not available', 409));
+    await component.submitSuspend();
+    fixture.detectChanges();
+    expect(component.actionErrorKey()).toBe('internet.errors.portalSuspensionNotAvailable');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+      'Temporary suspension is not currently available for this subscription.',
+    );
+
+    apiPost.mockRejectedValueOnce(new ApiError('Internet portal access is unavailable', 403));
+    await component.submitSuspend();
+    fixture.detectChanges();
+    expect(component.actionErrorKey()).toBe('internet.errors.permissionDenied');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+      'You do not have permission to perform this action.',
+    );
+
+    apiPost.mockRejectedValueOnce(
+      new ApiError('Internet subscription not found or not published', 404),
+    );
+    await component.submitSuspend();
+    fixture.detectChanges();
+    expect(component.actionErrorKey()).toBe('internet.errors.subscriptionNotFound');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+      'Subscription not found.',
+    );
   });
 });
