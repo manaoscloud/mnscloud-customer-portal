@@ -4,16 +4,29 @@ import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { TranslocoPipe } from '@jsverse/transloco';
+import { PortalI18nService } from '../../core/i18n/portal-i18n.service';
 import { ApiService } from '../../services/api.service';
 import type { ApiEnvelope } from '../../models/session.model';
 import {
+  type CustomerPortalIspActiveSuspension,
   type CustomerPortalIspCancelResult,
   type CustomerPortalIspChangePlanResult,
+  type CustomerPortalIspNotice,
   type CustomerPortalIspPlan,
   type CustomerPortalIspSubscription,
   type CustomerPortalIspSubscriptionStatus,
+  type CustomerPortalIspSuspensionResult,
   type CustomerPortalIspTrustUnlockResult,
+  buildSuspensionRequestBody,
+  canRequestSuspension,
+  mapIspPortalErrorKey,
+  normalizeNotice,
+  normalizeSubscriptionStatus,
+  normalizeSuspensionResult,
+  noticeKindKey,
+  parsePortalDate,
   speedLabel,
+  suspensionStateKey,
   trafficLabel,
 } from './internet.model';
 
@@ -56,6 +69,32 @@ import {
             <p style="margin: 4px 0 0 0;">{{ 'internet.cancelRemovalNotice' | transloco }}</p>
           </div>
         </div>
+      }
+
+      @if (suspensionResult(); as susp) {
+        <div class="card success-banner" role="status">
+          <mat-icon>check_circle</mat-icon>
+          <div>
+            <strong>{{ 'internet.suspendSuccessTitle' | transloco }}</strong>
+            @if (susp.protocol) {
+              <p class="banner-detail">
+                {{ 'internet.suspendProtocol' | transloco }}
+                <code class="protocol-code">{{ susp.protocol }}</code>
+              </p>
+            }
+          </div>
+        </div>
+      }
+
+      @if (endSuspensionSuccess()) {
+        <p class="card success-banner" role="status">
+          <mat-icon>check_circle</mat-icon>
+          {{ 'internet.endSuspensionSuccess' | transloco }}
+        </p>
+      }
+
+      @if (actionErrorKey() && !suspendSub() && !endSuspensionTarget()) {
+        <p class="card notice" role="alert">{{ actionErrorKey()! | transloco }}</p>
       }
 
       @if (error()) {
@@ -150,6 +189,15 @@ import {
 
             <!-- Connection Status Panel -->
             @if (statuses()[sub.subscriptionUUID]; as st) {
+              @if (st.billingBlockFrom) {
+                <div class="billing-block-banner" role="alert">
+                  <mat-icon>warning</mat-icon>
+                  <span>
+                    {{ 'internet.billingBlockBanner' | transloco: { date: formatDate(st.billingBlockFrom) } }}
+                  </span>
+                </div>
+              }
+
               <div class="status-panel">
                 <div class="status-indicator" [class.online]="st.isOnline === 1">
                   <span class="dot"></span>
@@ -164,6 +212,41 @@ import {
                   </span>
                 </div>
               </div>
+
+              @if (st.activeSuspension; as activeSusp) {
+                <div class="suspension-card">
+                  <div class="suspension-card-head">
+                    <div class="suspension-card-title">
+                      <mat-icon>pause_circle</mat-icon>
+                      <strong>{{ 'internet.activeSuspensionTitle' | transloco }}</strong>
+                      <span class="badge warning">{{ suspensionState(activeSusp.state) | transloco }}</span>
+                    </div>
+                    <button
+                      matButton="outlined"
+                      type="button"
+                      (click)="openEndSuspension(sub, activeSusp)"
+                      [disabled]="endingSuspension()"
+                    >
+                      <mat-icon>play_circle</mat-icon>
+                      {{ 'internet.endSuspensionAction' | transloco }}
+                    </button>
+                  </div>
+                  <div class="suspension-meta">
+                    @if (activeSusp.protocol) {
+                      <span>
+                        <span class="meta-label">{{ 'internet.suspendProtocol' | transloco }}</span>
+                        <code class="protocol-code">{{ activeSusp.protocol }}</code>
+                      </span>
+                    }
+                    @if (activeSusp.startsAt || activeSusp.endsAt) {
+                      <span>
+                        <span class="meta-label">{{ 'internet.suspensionPeriod' | transloco }}:</span>
+                        {{ formatDate(activeSusp.startsAt) }} – {{ formatDate(activeSusp.endsAt) }}
+                      </span>
+                    }
+                  </div>
+                </div>
+              }
             }
 
             <div class="actions">
@@ -177,6 +260,17 @@ import {
                 >
                   <mat-icon>lock_open</mat-icon>
                   {{ 'internet.trustUnlockAction' | transloco }}
+                </button>
+              }
+
+              @if (canSuspend(statuses()[sub.subscriptionUUID])) {
+                <button
+                  matButton="outlined"
+                  type="button"
+                  (click)="openSuspend(sub)"
+                >
+                  <mat-icon>pause_circle</mat-icon>
+                  {{ 'internet.suspendAction' | transloco }}
                 </button>
               }
 
@@ -216,6 +310,28 @@ import {
                 {{ 'internet.supportLink' | transloco }}
               </a>
             </div>
+
+            <section class="notices-section">
+              <h3 class="notices-heading">
+                <mat-icon>notifications</mat-icon>
+                {{ 'internet.noticesTitle' | transloco }}
+              </h3>
+              @if ((notices()[sub.subscriptionUUID] ?? []).length === 0) {
+                <p class="notices-empty">{{ 'internet.noticesEmpty' | transloco }}</p>
+              } @else {
+                <ul class="notices-list">
+                  @for (notice of notices()[sub.subscriptionUUID] ?? []; track notice.noticeUUID) {
+                    <li class="notice-row">
+                      <span class="notice-kind">{{ noticeKind(notice.kind) | transloco }}</span>
+                      @if (notice.protocol) {
+                        <code class="protocol-code">{{ notice.protocol }}</code>
+                      }
+                      <span class="notice-date">{{ formatDate(notice.date) }}</span>
+                    </li>
+                  }
+                </ul>
+              }
+            </section>
           </article>
         }
       </div>
@@ -286,6 +402,101 @@ import {
               </button>
               <button matButton="filled" color="warn" type="button" (click)="submitCancel()" [disabled]="cancelling()">
                 {{ 'internet.cancelConfirm' | transloco }}
+              </button>
+            </div>
+          </div>
+        </div>
+      }
+
+      <!-- Temporary Suspension Modal -->
+      @if (suspendSub(); as sub) {
+        <div class="modal-backdrop">
+          <div class="modal card" role="dialog" aria-modal="true">
+            <h3>{{ 'internet.suspendDialogTitle' | transloco }}</h3>
+
+            <div class="field-block">
+              <label class="field-label" for="suspend-start-date">
+                {{ 'internet.suspendStartDate' | transloco }}
+              </label>
+              <input
+                id="suspend-start-date"
+                class="field-input"
+                type="date"
+                [min]="todayDateInput()"
+                [value]="suspendStartDate()"
+                (input)="suspendStartDate.set($any($event.target).value)"
+              />
+              <small class="field-hint">{{ 'internet.suspendStartDateHint' | transloco }}</small>
+            </div>
+
+            <div class="field-block">
+              <label class="field-label" for="suspend-days">
+                {{ 'internet.suspendDays' | transloco }}
+              </label>
+              <input
+                id="suspend-days"
+                class="field-input"
+                type="number"
+                [min]="1"
+                [max]="suspendMaxDaysFor(sub.subscriptionUUID)"
+                step="1"
+                [value]="suspendDays()"
+                (input)="onSuspendDaysInput($any($event.target).value)"
+              />
+              <small class="field-hint">
+                {{ 'internet.suspendDaysHint' | transloco: { max: suspendMaxDaysFor(sub.subscriptionUUID) } }}
+              </small>
+            </div>
+
+            <p class="consent-box">{{ 'internet.suspendConsent' | transloco }}</p>
+
+            @if (actionErrorKey()) {
+              <p class="form-error" role="alert">{{ actionErrorKey()! | transloco }}</p>
+            }
+
+            <div class="modal-actions">
+              <button matButton="outlined" type="button" (click)="closeDialogs()" [disabled]="suspending()">
+                {{ 'internet.dialogCancel' | transloco }}
+              </button>
+              <button
+                matButton="filled"
+                type="button"
+                (click)="submitSuspend()"
+                [disabled]="suspending() || !isSuspendDaysValid()"
+              >
+                {{ 'internet.suspendSubmit' | transloco }}
+              </button>
+            </div>
+          </div>
+        </div>
+      }
+
+      <!-- End Temporary Suspension Confirmation Modal -->
+      @if (endSuspensionTarget(); as target) {
+        <div class="modal-backdrop">
+          <div class="modal card" role="dialog" aria-modal="true">
+            <h3>{{ 'internet.endSuspensionDialogTitle' | transloco }}</h3>
+            <p>{{ 'internet.endSuspensionDialogBody' | transloco }}</p>
+            @if (target.suspension.protocol) {
+              <p class="meta-line">
+                <span class="meta-label">{{ 'internet.suspendProtocol' | transloco }}</span>
+                <code class="protocol-code">{{ target.suspension.protocol }}</code>
+              </p>
+            }
+            @if (actionErrorKey()) {
+              <p class="form-error" role="alert">{{ actionErrorKey()! | transloco }}</p>
+            }
+            <div class="modal-actions">
+              <button matButton="outlined" type="button" (click)="closeDialogs()" [disabled]="endingSuspension()">
+                {{ 'internet.dialogBack' | transloco }}
+              </button>
+              <button
+                matButton="filled"
+                type="button"
+                (click)="confirmEndSuspension()"
+                [disabled]="endingSuspension()"
+              >
+                {{ 'internet.endSuspensionConfirm' | transloco }}
               </button>
             </div>
           </div>
@@ -498,7 +709,8 @@ import {
       margin-bottom: 4px;
       color: var(--mat-sys-on-surface);
     }
-    .plan-select {
+    .plan-select,
+    .field-input {
       width: 100%;
       box-sizing: border-box;
       border: 1px solid var(--mat-sys-outline);
@@ -509,16 +721,149 @@ import {
       background: var(--mat-sys-surface);
       color: var(--mat-sys-on-surface);
     }
+    .field-hint {
+      display: block;
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .banner-detail {
+      margin: 4px 0 0 0;
+    }
+    .billing-block-banner {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      color: var(--warning);
+      background: var(--warning-container);
+      font-size: 14px;
+      font-weight: 500;
+    }
+    .suspension-card {
+      display: grid;
+      gap: 10px;
+      padding: 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-muted);
+    }
+    .suspension-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .suspension-card-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .suspension-meta {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      font-size: 13px;
+    }
+    .meta-label {
+      color: var(--muted);
+      margin-right: 4px;
+    }
+    .meta-line {
+      margin: 8px 0 0 0;
+      font-size: 14px;
+    }
+    .protocol-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: var(--neutral-container);
+    }
+    .consent-box {
+      margin: 12px 0;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--text);
+    }
+    .notices-section {
+      border-top: 1px solid var(--mat-sys-outline-variant);
+      padding-top: 12px;
+      display: grid;
+      gap: 8px;
+    }
+    .notices-heading {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .notices-empty {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .notices-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 6px;
+    }
+    .notice-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--surface-muted);
+      font-size: 13px;
+    }
+    .notice-kind {
+      font-weight: 500;
+    }
+    .notice-date {
+      margin-left: auto;
+      color: var(--muted);
+      font-size: 12px;
+    }
   `,
 })
 export class InternetPageComponent {
   private readonly api = inject(ApiService);
+  private readonly i18n = inject(PortalI18nService);
   readonly subscriptions = signal<CustomerPortalIspSubscription[]>([]);
   readonly statuses = signal<Record<string, CustomerPortalIspSubscriptionStatus>>({});
+  readonly notices = signal<Record<string, CustomerPortalIspNotice[]>>({});
   readonly loading = signal(false);
   readonly error = signal(false);
+  readonly actionErrorKey = signal<string | null>(null);
   readonly unlocking = signal<string | null>(null);
   readonly unlockSuccess = signal(false);
+
+  readonly suspendSub = signal<CustomerPortalIspSubscription | null>(null);
+  readonly suspendStartDate = signal('');
+  readonly suspendDays = signal<number>(30);
+  readonly suspending = signal(false);
+  readonly suspensionResult = signal<CustomerPortalIspSuspensionResult | null>(null);
+
+  readonly endSuspensionTarget = signal<{
+    subscription: CustomerPortalIspSubscription;
+    suspension: CustomerPortalIspActiveSuspension;
+  } | null>(null);
+  readonly endingSuspension = signal(false);
+  readonly endSuspensionSuccess = signal(false);
 
   readonly changePlanSub = signal<CustomerPortalIspSubscription | null>(null);
   readonly changePlanNotes = signal('');
@@ -535,6 +880,9 @@ export class InternetPageComponent {
 
   readonly speed = speedLabel;
   readonly traffic = trafficLabel;
+  readonly canSuspend = canRequestSuspension;
+  readonly suspensionState = suspensionStateKey;
+  readonly noticeKind = noticeKindKey;
 
   constructor() {
     void this.load();
@@ -549,9 +897,12 @@ export class InternetPageComponent {
       );
       const items = response.data?.items ?? [];
       this.subscriptions.set(items);
-      for (const item of items) {
-        void this.loadStatus(item.subscriptionUUID);
-      }
+      await Promise.all(
+        items.flatMap((item) => [
+          this.loadStatus(item.subscriptionUUID),
+          this.loadNotices(item.subscriptionUUID),
+        ]),
+      );
     } catch {
       this.error.set(true);
     } finally {
@@ -565,15 +916,33 @@ export class InternetPageComponent {
         `customer-portal/isp/subscriptions/${uuid}/status`,
       );
       if (response.data?.status) {
-        this.statuses.update((prev) => ({ ...prev, [uuid]: response.data!.status }));
+        const normalized = normalizeSubscriptionStatus(response.data.status);
+        this.statuses.update((prev) => ({ ...prev, [uuid]: normalized }));
       }
     } catch {
       // status unavailable
     }
   }
 
+  async loadNotices(uuid: string): Promise<void> {
+    try {
+      const response = await this.api.get<ApiEnvelope<{ items: unknown[] }>>(
+        `customer-portal/isp/subscriptions/${uuid}/notices?limit=20&offset=0`,
+      );
+      const rawItems = Array.isArray(response.data?.items) ? response.data.items : [];
+      const items = rawItems
+        .map((item, idx) => normalizeNotice(item, idx))
+        .filter((item): item is CustomerPortalIspNotice => item !== null);
+      this.notices.update((prev) => ({ ...prev, [uuid]: items }));
+    } catch {
+      // notices unavailable
+    }
+  }
+
   async unlock(sub: CustomerPortalIspSubscription): Promise<void> {
     this.unlocking.set(sub.subscriptionUUID);
+    this.actionErrorKey.set(null);
+    this.unlockSuccess.set(false);
     try {
       await this.api.post<ApiEnvelope<{ result: CustomerPortalIspTrustUnlockResult }>>(
         `customer-portal/isp/subscriptions/${sub.subscriptionUUID}/trust-unlock`,
@@ -581,11 +950,109 @@ export class InternetPageComponent {
       );
       await this.load();
       this.unlockSuccess.set(true);
-    } catch {
-      this.error.set(true);
+    } catch (err) {
+      this.actionErrorKey.set(mapIspPortalErrorKey(err, 'internet.errors.trustUnlockFailed'));
     } finally {
       this.unlocking.set(null);
     }
+  }
+
+  todayDateInput(): string {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  suspendMaxDaysFor(uuid: string): number {
+    return this.statuses()[uuid]?.suspendMaxDays ?? 120;
+  }
+
+  onSuspendDaysInput(raw: string): void {
+    const parsed = Number(raw);
+    this.suspendDays.set(Number.isFinite(parsed) ? parsed : 0);
+  }
+
+  isSuspendDaysValid(): boolean {
+    const sub = this.suspendSub();
+    if (!sub) return false;
+    const days = this.suspendDays();
+    const max = this.suspendMaxDaysFor(sub.subscriptionUUID);
+    return Number.isInteger(days) && days >= 1 && days <= max;
+  }
+
+  openSuspend(sub: CustomerPortalIspSubscription): void {
+    this.actionErrorKey.set(null);
+    this.suspensionResult.set(null);
+    this.endSuspensionSuccess.set(false);
+    this.suspendSub.set(sub);
+    this.suspendStartDate.set('');
+    this.suspendDays.set(Math.min(30, this.suspendMaxDaysFor(sub.subscriptionUUID)));
+  }
+
+  async submitSuspend(): Promise<void> {
+    const sub = this.suspendSub();
+    if (!sub || !this.isSuspendDaysValid()) return;
+    this.suspending.set(true);
+    this.actionErrorKey.set(null);
+    try {
+      const payload = buildSuspensionRequestBody(
+        this.suspendDays(),
+        this.suspendStartDate(),
+        this.todayDateInput(),
+      );
+      const response = await this.api.post<ApiEnvelope<{ item?: unknown }>>(
+        `customer-portal/isp/subscriptions/${sub.subscriptionUUID}/suspension`,
+        payload,
+      );
+      const result = normalizeSuspensionResult(response.data?.item ?? response.data);
+      if (result) {
+        this.suspensionResult.set(result);
+      }
+      this.closeDialogs();
+      await this.load();
+    } catch (err) {
+      this.actionErrorKey.set(mapIspPortalErrorKey(err, 'internet.errors.suspensionFailed'));
+    } finally {
+      this.suspending.set(false);
+    }
+  }
+
+  openEndSuspension(
+    sub: CustomerPortalIspSubscription,
+    suspension: CustomerPortalIspActiveSuspension,
+  ): void {
+    this.actionErrorKey.set(null);
+    this.suspensionResult.set(null);
+    this.endSuspensionSuccess.set(false);
+    this.endSuspensionTarget.set({ subscription: sub, suspension });
+  }
+
+  async confirmEndSuspension(): Promise<void> {
+    const target = this.endSuspensionTarget();
+    if (!target) return;
+    this.endingSuspension.set(true);
+    this.actionErrorKey.set(null);
+    try {
+      await this.api.post<ApiEnvelope<unknown>>(
+        `customer-portal/isp/subscriptions/${target.subscription.subscriptionUUID}/suspension/${target.suspension.holdUUID}/end`,
+        {},
+      );
+      this.endSuspensionSuccess.set(true);
+      this.closeDialogs();
+      await this.load();
+    } catch (err) {
+      this.actionErrorKey.set(mapIspPortalErrorKey(err, 'internet.errors.endSuspensionFailed'));
+    } finally {
+      this.endingSuspension.set(false);
+    }
+  }
+
+  formatDate(value: string | null | undefined): string {
+    if (!value) return '—';
+    const parsed = parsePortalDate(value);
+    return parsed ? this.i18n.formatDate(parsed) : value;
   }
 
   async openChangePlan(sub: CustomerPortalIspSubscription): Promise<void> {
@@ -674,5 +1141,8 @@ export class InternetPageComponent {
   closeDialogs(): void {
     this.changePlanSub.set(null);
     this.cancelSub.set(null);
+    this.suspendSub.set(null);
+    this.endSuspensionTarget.set(null);
+    this.actionErrorKey.set(null);
   }
 }

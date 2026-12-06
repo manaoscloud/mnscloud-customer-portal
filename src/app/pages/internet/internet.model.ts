@@ -1,3 +1,5 @@
+import { ApiError } from '../../services/api.service';
+
 export type CustomerPortalIspSubscription = {
   subscriptionUUID: string;
   subscriptionID: number;
@@ -55,6 +57,37 @@ export type CustomerPortalIspChangePlanResult = {
   pendingPlanDate: string;
 };
 
+export type CustomerPortalIspActiveSuspension = {
+  holdUUID: string;
+  protocol: string | null;
+  startsAt: string | null;
+  endsAt: string | null;
+  state: string;
+};
+
+export type CustomerPortalIspSuspensionResult = CustomerPortalIspActiveSuspension;
+
+export type CustomerPortalIspSuspensionRequest = {
+  days: number;
+  startsAt?: string;
+};
+
+export type CustomerPortalIspNoticeKind =
+  | 'billing_notice'
+  | 'hold_started'
+  | 'hold_released'
+  | 'suspension_requested';
+
+export type CustomerPortalIspNotice = {
+  noticeUUID: string;
+  kind: CustomerPortalIspNoticeKind | string;
+  protocol: string;
+  date: string | null;
+  holdReason?: string | null;
+  startsAt?: string | null;
+  endsAt?: string | null;
+};
+
 export type CustomerPortalIspSubscriptionStatus = {
   subscriptionUUID: string;
   isOnline: number;
@@ -63,6 +96,17 @@ export type CustomerPortalIspSubscriptionStatus = {
   sessionStartedAt: string | null;
   monthlyDownloadBytes: number;
   monthlyUploadBytes: number;
+  suspendEnabled?: number | boolean;
+  suspendMaxDays?: number;
+  suspendAvailable?: number | boolean;
+  activeSuspension?: CustomerPortalIspActiveSuspension | null;
+  billingBlockFrom?: string | null;
+  // Raw PascalCase aliases supported from DB/API payloads
+  SuspendEnabled?: number | boolean;
+  SuspendMaxDays?: number;
+  SuspendAvailable?: number | boolean;
+  ActiveSuspension?: Record<string, unknown> | null;
+  BillingBlockFrom?: string | null;
 };
 
 export type CustomerPortalIspTrustUnlockResult = {
@@ -73,6 +117,227 @@ export type CustomerPortalIspTrustUnlockResult = {
   remainingThisMonth: number;
   reason: string;
 };
+
+const KNOWN_ISP_PORTAL_ERRORS: ReadonlyArray<readonly [string, string]> = [
+  ['ISP portal suspension is disabled', 'internet.errors.portalSuspensionDisabled'],
+  ['ISP portal suspension is not available', 'internet.errors.portalSuspensionNotAvailable'],
+  ['ISP customer suspension window is invalid', 'internet.errors.suspensionWindowInvalid'],
+  ['Invalid ISP hold window', 'internet.errors.suspensionWindowInvalid'],
+  ['ISP subscription is not active', 'internet.errors.subscriptionNotActive'],
+  ['ISP subscription not found', 'internet.errors.subscriptionNotFound'],
+  ['ISP subscription hold not found', 'internet.errors.suspensionNotFound'],
+  ['ISP hold is already closed', 'internet.errors.suspensionAlreadyClosed'],
+  ['ISP billing notice period not elapsed', 'internet.errors.billingNoticeNotElapsed'],
+  ['ISP subscription has no billing overdue', 'internet.errors.noBillingOverdue'],
+  ['ISP trust unlock is disabled', 'internet.errors.trustUnlockDisabled'],
+  ['ISP trust unlock requires a dunning block', 'internet.errors.trustUnlockRequiresDunning'],
+  ['ISP trust unlock is already active', 'internet.errors.trustUnlockAlreadyActive'],
+  ['ISP trust unlock limit reached', 'internet.errors.trustUnlockLimitReached'],
+  ['ISP trust unlock reason is required', 'internet.errors.trustUnlockReasonRequired'],
+  ['Internet portal access is unavailable', 'internet.errors.portalUnavailable'],
+  ['Customer portal session is unavailable', 'internet.errors.portalUnavailable'],
+  ['ISP permission is required', 'internet.errors.permissionDenied'],
+];
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+}
+
+function readString(...values: unknown[]): string | null {
+  for (const value of values) {
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (trimmed) return trimmed;
+    }
+  }
+  return null;
+}
+
+export function isTruthyFlag(value: number | boolean | null | undefined): boolean {
+  return value === 1 || value === true;
+}
+
+export function normalizeActiveSuspension(
+  raw: unknown,
+): CustomerPortalIspActiveSuspension | null {
+  const rec = asRecord(raw);
+  if (!rec) return null;
+  const holdUUID = readString(rec['holdUUID'], rec['HoldUUID'], rec['uuid'], rec['IshUUID']);
+  if (!holdUUID) return null;
+  return {
+    holdUUID,
+    protocol: readString(rec['protocol'], rec['Protocol'], rec['IshProtocol']),
+    startsAt: readString(rec['startsAt'], rec['StartsAt'], rec['IshStartsAt']),
+    endsAt: readString(rec['endsAt'], rec['EndsAt'], rec['IshEndsAt']),
+    state: readString(rec['state'], rec['State'], rec['IshState']) ?? 'active',
+  };
+}
+
+export function normalizeSuspensionResult(
+  raw: unknown,
+): CustomerPortalIspSuspensionResult | null {
+  const rec = asRecord(raw);
+  if (!rec) return null;
+  const holdUUID = readString(rec['holdUUID'], rec['HoldUUID'], rec['uuid'], rec['IshUUID']) ?? '';
+  const protocol = readString(rec['protocol'], rec['Protocol'], rec['IshProtocol']);
+  if (!holdUUID && !protocol) return null;
+  return {
+    holdUUID,
+    protocol,
+    startsAt: readString(rec['startsAt'], rec['StartsAt'], rec['IshStartsAt']),
+    endsAt: readString(rec['endsAt'], rec['EndsAt'], rec['IshEndsAt']),
+    state: readString(rec['state'], rec['State'], rec['IshState']) ?? 'active',
+  };
+}
+
+export function normalizeSubscriptionStatus(
+  raw: CustomerPortalIspSubscriptionStatus,
+): CustomerPortalIspSubscriptionStatus {
+  const enabledRaw = raw.suspendEnabled ?? raw.SuspendEnabled;
+  const availableRaw = raw.suspendAvailable ?? raw.SuspendAvailable;
+  const maxDaysRaw = raw.suspendMaxDays ?? raw.SuspendMaxDays;
+  const activeRaw = raw.activeSuspension ?? raw.ActiveSuspension ?? null;
+  const billingBlockFromRaw = raw.billingBlockFrom ?? raw.BillingBlockFrom ?? null;
+
+  const maxDays =
+    typeof maxDaysRaw === 'number' && Number.isFinite(maxDaysRaw) && maxDaysRaw >= 1
+      ? Math.floor(maxDaysRaw)
+      : 120;
+
+  return {
+    ...raw,
+    suspendEnabled: isTruthyFlag(enabledRaw) ? 1 : 0,
+    suspendMaxDays: maxDays,
+    suspendAvailable: isTruthyFlag(availableRaw) ? 1 : 0,
+    activeSuspension: normalizeActiveSuspension(activeRaw),
+    billingBlockFrom: readString(billingBlockFromRaw),
+  };
+}
+
+export function normalizeNotice(raw: unknown, index = 0): CustomerPortalIspNotice | null {
+  const rec = asRecord(raw);
+  if (!rec) return null;
+  const kind = readString(rec['kind'], rec['Kind'], rec['IsnKind']) ?? '';
+  const protocol = readString(rec['protocol'], rec['Protocol'], rec['IsnProtocol']) ?? '';
+  if (!kind && !protocol) return null;
+  const noticeUUID =
+    readString(rec['noticeUUID'], rec['NoticeUUID'], rec['uuid'], rec['UUID'], rec['IsnUUID']) ??
+    `notice-${index}`;
+  return {
+    noticeUUID,
+    kind,
+    protocol,
+    date: readString(
+      rec['date'],
+      rec['Date'],
+      rec['sentAt'],
+      rec['SentAt'],
+      rec['IsnSentAt'],
+      rec['dateCreated'],
+      rec['DateCreated'],
+      rec['IsnDateCreated'],
+      rec['createdAt'],
+      rec['CreatedAt'],
+    ),
+    holdReason: readString(
+      rec['holdReason'],
+      rec['HoldReason'],
+      rec['reason'],
+      rec['Reason'],
+      rec['IshReason'],
+    ),
+    startsAt: readString(
+      rec['startsAt'],
+      rec['StartsAt'],
+      rec['holdStartsAt'],
+      rec['HoldStartsAt'],
+      rec['IshStartsAt'],
+    ),
+    endsAt: readString(
+      rec['endsAt'],
+      rec['EndsAt'],
+      rec['holdEndsAt'],
+      rec['HoldEndsAt'],
+      rec['IshEndsAt'],
+    ),
+  };
+}
+
+export function canRequestSuspension(
+  status: CustomerPortalIspSubscriptionStatus | null | undefined,
+): boolean {
+  if (!status) return false;
+  const enabled = isTruthyFlag(status.suspendEnabled ?? status.SuspendEnabled);
+  const available = isTruthyFlag(status.suspendAvailable ?? status.SuspendAvailable);
+  const active = normalizeActiveSuspension(status.activeSuspension ?? status.ActiveSuspension);
+  return enabled && available && !active;
+}
+
+export function suspensionStateKey(state: string | null | undefined): string {
+  return state === 'scheduled'
+    ? 'internet.suspensionState.scheduled'
+    : 'internet.suspensionState.active';
+}
+
+export function noticeKindKey(kind: string | null | undefined): string {
+  switch (kind) {
+    case 'billing_notice':
+      return 'internet.noticeKind.billing_notice';
+    case 'hold_started':
+      return 'internet.noticeKind.hold_started';
+    case 'hold_released':
+      return 'internet.noticeKind.hold_released';
+    case 'suspension_requested':
+      return 'internet.noticeKind.suspension_requested';
+    default:
+      return 'internet.noticeKind.unknown';
+  }
+}
+
+export function mapIspPortalErrorKey(error: unknown, fallbackKey: string): string {
+  const message =
+    error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  if (message) {
+    const lower = message.toLowerCase();
+    for (const [needle, key] of KNOWN_ISP_PORTAL_ERRORS) {
+      if (lower.includes(needle.toLowerCase())) {
+        return key;
+      }
+    }
+  }
+  if (error instanceof ApiError && error.status === 403) {
+    return 'internet.errors.permissionDenied';
+  }
+  return fallbackKey;
+}
+
+export function parsePortalDate(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (dateOnly) {
+    return new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]));
+  }
+  const sqlDateTime = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/.exec(trimmed);
+  const parsed = sqlDateTime ? new Date(`${sqlDateTime[1]}T${sqlDateTime[2]}Z`) : new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+export function buildSuspensionRequestBody(
+  days: number,
+  startDate: string,
+  todayDate: string,
+): CustomerPortalIspSuspensionRequest {
+  const trimmed = startDate.trim();
+  if (!trimmed || trimmed === todayDate) {
+    return { days };
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return { startsAt: `${trimmed}T00:00:00.000Z`, days };
+  }
+  return { startsAt: trimmed, days };
+}
 
 export function speedLabel(kbps: number | null | undefined): string {
   if (!kbps || kbps <= 0) return '0 Mbps';
