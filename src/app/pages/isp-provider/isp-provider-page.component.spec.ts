@@ -34,9 +34,10 @@ describe('provider account page', () => {
     TestBed.configureTestingModule({
       imports: [IspProviderPageComponent, TranslocoTestingModule.forRoot({ langs: { 'en-US': en },
         translocoConfig: { availableLangs: ['en-US'], defaultLang: 'en-US' }, preloadLangs: true })],
-      providers: [{ provide: ApiService, useValue: { get, post, put } },
-        { provide: MatDialog, useValue: { open } }],
+      providers: [{ provide: ApiService, useValue: { get, post, put } }],
     });
+    // MatDialogModule (component imports) provides the real MatDialog; override it at every level.
+    TestBed.overrideProvider(MatDialog, { useValue: { open } });
   });
   async function setup() {
     const fixture = TestBed.createComponent(IspProviderPageComponent);

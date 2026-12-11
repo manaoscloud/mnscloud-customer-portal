@@ -101,7 +101,7 @@
             <select [(ngModel)]="form[field.key]" [ngModelOptions]="{ standalone: true }" [required]="!!field.required" [disabled]="saving()">
               <option value="">{{ 'ispProvider.choose' | transloco }}</option>
               @if (selectedMissing(field)) { <option [value]="form[field.key]" disabled>{{ 'ispProvider.selectAvailable' | transloco }}</option> }
-              @for (option of lookups()[field.key] ?? []; track option[lookupKeys[field.lookup][0]]) {
+              @for (option of lookups()[field.key] ?? []; track $index) {
                 <option [value]="option[lookupKeys[field.lookup][0]]">{{ option[lookupKeys[field.lookup][1]] }}</option>
               }
             </select>
