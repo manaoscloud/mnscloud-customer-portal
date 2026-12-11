@@ -112,3 +112,33 @@ no provider credentials or permanent storage links reach the browser.
 - **Connected applications** (`/connected-apps`): available in the Account navigation section for
   all portal roles. Lists and revokes only the signed-in portal user's own grants through
   `GET /customer-portal/oauth/grants` and `DELETE /customer-portal/oauth/grants/:uuid`.
+
+### Provider accounts
+
+`/isp-provider` (My provider) operates only published ISP accounts returned for the signed-in
+customer by `GET /customer-portal/isp/accounts`. Sidebar and dashboard navigation hide this entry
+until that collection confirms an available account; an empty response or failure keeps it hidden.
+The subscriber `/internet` section is independent and unchanged.
+
+The page offers account summary (identity completeness, contract status and subscription counts),
+read-only POP/NAS/OLT names, cities and status, plans, subscribers and monthly active-subscription
+checkpoints. Account, record and form-option collections are paginated. Plans support creation and
+editing with account-scoped Authentication profiles; subscriber creation selects an account-scoped
+customer and plan. Activation, suspension, resumption and cancellation require confirmation and the
+record revision. All forms use Material dialogs and labels in Portuguese, English and Spanish.
+
+The API's `CanRead*` and `CanWrite*` flags control available sections and actions, defaulting to
+denied when absent. These are advisory UI checks: publication, session ownership, rules, account
+contract growth restrictions and provider identity are enforced by the API on every request.
+Permission/publication failures clear the current account view; delayed responses cannot populate
+a different account. Known business failures receive translated messages, never raw diagnostics.
+Only the documented `/customer-portal/isp/accounts/:accountUUID/*` endpoints are used; the browser
+never supplies a tenant or provider-customer scope override. No wholesale prices, notes or credentials
+are displayed. Optional activation contract/access overrides are omitted; the server resolves the
+normal account context. Unknown capability flags or state values never enable write actions.
+
+Tests in `src/app/pages/isp-provider` cover denied capabilities, account-scoped requests, stale
+responses, safe payloads, revision-based actions and sanitized errors; navigation tests cover the
+published-account gate. Validation commands for the lead: `npm run check:i18n`, `npm test`, and
+`npm run build` (including Angular template/type checks). This repository has no separate lint or
+typecheck script.

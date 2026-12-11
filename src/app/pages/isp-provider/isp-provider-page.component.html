@@ -1,0 +1,130 @@
+<section class="page">
+  <header class="page-header"><div><h1>{{ 'ispProvider.title' | transloco }}</h1><p>{{ 'ispProvider.description' | transloco }}</p></div></header>
+  @if (error()) { <p role="alert" class="error">{{ error() | transloco }}</p> }
+  <div class="toolbar">
+    <label>{{ 'ispProvider.account' | transloco }}
+      <select [ngModel]="account()?.IanUUID ?? ''" (ngModelChange)="selectAccount($event)" [disabled]="saving() || loadingAccounts()">
+        <option value="">{{ 'ispProvider.choose' | transloco }}</option>
+        @for (item of accounts(); track item.IanUUID) { <option [value]="item.IanUUID">{{ item.IanName }}</option> }
+      </select>
+    </label>
+    <button type="button" (click)="loadAccounts(accountOffset())" [disabled]="loadingAccounts() || saving()">{{ 'ispProvider.refreshAccounts' | transloco }}</button>
+    <button type="button" (click)="loadAccounts(accountOffset() - 25)" [disabled]="loadingAccounts() || saving() || accountOffset() === 0">{{ 'ispProvider.previous' | transloco }}</button>
+    <button type="button" (click)="loadAccounts(accountOffset() + 25)" [disabled]="loadingAccounts() || saving() || accountOffset() + 25 >= accountTotal()">{{ 'ispProvider.next' | transloco }}</button>
+  </div>
+  @if (loadingAccounts()) { <p role="status">{{ 'ispProvider.loading' | transloco }}</p> }
+  @if (!loadingAccounts() && !accounts().length && !error()) { <p>{{ 'ispProvider.emptyAccounts' | transloco }}</p> }
+  @if (account(); as selected) {
+    <h2>{{ selected.IanName }}</h2>
+    <nav class="toolbar" [attr.aria-label]="'ispProvider.sections' | transloco">
+      @for (item of sections; track item) {
+        @if (readable(item)) { <button type="button" [disabled]="saving()" [attr.aria-pressed]="section() === item" (click)="selectSection(item)">{{ 'ispProvider.' + item | transloco }}</button> }
+      }
+    </nav>
+    <div class="toolbar">
+      @if (section() === 'network' || section() === 'plans' || section() === 'subscriptions') {
+        <label>{{ 'ispProvider.search' | transloco }}<input type="search" maxlength="120" [(ngModel)]="search" (keydown.enter)="loadRecords()" /></label>
+        <label>{{ (section() === 'network' ? 'ispProvider.column.Kind' : 'ispProvider.column.Status') | transloco }}
+          <select [(ngModel)]="filter">
+            <option value="">{{ 'ispProvider.all' | transloco }}</option>
+            @if (section() === 'network') {
+              @for (kind of ['pop', 'nas', 'olt']; track kind) { <option [value]="kind">{{ 'ispProvider.value.' + kind | transloco }}</option> }
+            } @else if (section() === 'plans') {
+              <option value="1">{{ 'ispProvider.value.active' | transloco }}</option><option value="0">{{ 'ispProvider.value.inactive' | transloco }}</option>
+            } @else {
+              @for (state of ['pending', 'active', 'suspended', 'cancelled']; track state) { <option [value]="state">{{ 'ispProvider.value.' + state | transloco }}</option> }
+            }
+          </select>
+        </label>
+      }
+      <button type="button" [disabled]="loading() || saving()" (click)="loadRecords()">{{ 'ispProvider.refresh' | transloco }}</button>
+      @if (writable()) { <button type="button" [disabled]="loading() || saving()" (click)="open()">{{ 'ispProvider.create' | transloco }}</button> }
+    </div>
+    @if (loading()) { <p role="status">{{ 'ispProvider.loading' | transloco }}</p> }
+    @if (section() === 'summary' && summary(); as detail) {
+      <dl class="summary card">
+        @for (field of summaryFields; track field) {
+          <div><dt>{{ 'ispProvider.column.' + field | transloco }}</dt><dd>
+            @if (valueKey(field, detail[field]); as key) { {{ key | transloco }} } @else { {{ detail[field] ?? '—' }} }
+          </dd></div>
+        }
+      </dl>
+      @if (!enabled(detail['IdentityComplete'])) { <p>{{ 'ispProvider.identityRequired' | transloco }}</p> }
+      @if (!enabled(detail['GrowthAvailable'])) { <p>{{ 'ispProvider.contractRequired' | transloco }}</p> }
+    }
+    @if (section() !== 'summary' && !loading()) {
+      @if (!rows().length && !error()) { <p>{{ 'ispProvider.empty' | transloco }}</p> }
+      <div class="records">
+        @for (row of rows(); track row[ids[section()]]) {
+          <article class="card record">
+            <dl>
+              @for (column of columns[section()]; track column) {
+                <div><dt>{{ 'ispProvider.column.' + column | transloco }}</dt><dd>
+                  @if (valueKey(column, row[column]); as key) { {{ key | transloco }} } @else { {{ row[column] ?? '—' }} }
+                </dd></div>
+              }
+            </dl>
+            @if (writable()) {
+              <div class="toolbar">
+                @if (section() === 'plans') { <button type="button" [disabled]="saving() || !validRevision(row)" (click)="open(row)">{{ 'ispProvider.edit' | transloco }}</button> }
+                @if (section() === 'subscriptions') {
+                  @for (operation of actions(row); track operation) { <button type="button" [disabled]="saving() || !validRevision(row)" (click)="open(row, operation)">{{ 'ispProvider.action.' + operation | transloco }}</button> }
+                }
+              </div>
+            }
+          </article>
+        }
+      </div>
+      <nav class="toolbar" [attr.aria-label]="'ispProvider.pages' | transloco">
+        <span>{{ 'ispProvider.total' | transloco }}: {{ total() }}</span>
+        <button type="button" [disabled]="loading() || saving() || offset() === 0" (click)="loadRecords(offset() - 25)">{{ 'ispProvider.previous' | transloco }}</button>
+        <button type="button" [disabled]="loading() || saving() || offset() + 25 >= total()" (click)="loadRecords(offset() + 25)">{{ 'ispProvider.next' | transloco }}</button>
+      </nav>
+    }
+  }
+</section>
+<ng-template #editor>
+  <h2 mat-dialog-title>{{ (action ? 'ispProvider.action.' + action : original ? 'ispProvider.edit' : 'ispProvider.create') | transloco }}</h2>
+  <mat-dialog-content>
+    @if (action) { <p>{{ 'ispProvider.confirmAction' | transloco: { name: original?.['SubscriberName'] } }}</p> }
+    @if (formError()) { <p role="alert" class="error">{{ formError() | transloco }}</p> }
+    <form ngNoForm #recordForm class="form-grid" (submit)="$event.preventDefault(); save(recordForm)">
+      @for (field of fields; track field.key) {
+        <label>{{ 'ispProvider.field.' + field.key | transloco }}
+          @if (field.lookup) {
+            @if (field.lookup !== 'profiles') {
+              <div class="lookup-search">
+                <input type="search" maxlength="120" [attr.aria-label]="'ispProvider.search' | transloco" [(ngModel)]="lookupSearch[field.key]" [ngModelOptions]="{ standalone: true }" (keydown.enter)="$event.preventDefault(); loadLookup(field)" />
+                <button type="button" [disabled]="saving() || lookupLoading()[field.key]" (click)="loadLookup(field)">{{ 'ispProvider.search' | transloco }}</button>
+              </div>
+            }
+            <select [(ngModel)]="form[field.key]" [ngModelOptions]="{ standalone: true }" [required]="!!field.required" [disabled]="saving()">
+              <option value="">{{ 'ispProvider.choose' | transloco }}</option>
+              @if (selectedMissing(field)) { <option [value]="form[field.key]" disabled>{{ 'ispProvider.selectAvailable' | transloco }}</option> }
+              @for (option of lookups()[field.key] ?? []; track option[lookupKeys[field.lookup][0]]) {
+                <option [value]="option[lookupKeys[field.lookup][0]]">{{ option[lookupKeys[field.lookup][1]] }}</option>
+              }
+            </select>
+            @if (lookupLoading()[field.key]) { <span role="status">{{ 'ispProvider.loading' | transloco }}</span> }
+            @if ((lookups()[field.key]?.length ?? 0) < (lookupTotals()[field.key] ?? 0)) {
+              <button type="button" [disabled]="saving() || lookupLoading()[field.key]" (click)="loadLookup(field, true)">{{ 'ispProvider.more' | transloco }}</button>
+            }
+          } @else if (field.options) {
+            <select [(ngModel)]="form[field.key]" [ngModelOptions]="{ standalone: true }" [disabled]="saving()">
+              <option value="">{{ 'ispProvider.choose' | transloco }}</option>
+              @for (option of field.options; track option) { <option [value]="option">{{ 'ispProvider.value.' + option | transloco }}</option> }
+            </select>
+          } @else if (field.type === 'flag') {
+            <select [(ngModel)]="form[field.key]" [ngModelOptions]="{ standalone: true }" [disabled]="saving()"><option [ngValue]="1">{{ 'ispProvider.yes' | transloco }}</option><option [ngValue]="0">{{ 'ispProvider.no' | transloco }}</option></select>
+          } @else {
+            <input [type]="field.type ?? 'text'" [(ngModel)]="form[field.key]" [ngModelOptions]="{ standalone: true }" [required]="!!field.required" [attr.maxlength]="field.max" [attr.min]="field.min" [attr.max]="field.upper" [attr.step]="field.step ?? 1" [attr.pattern]="field.key === 'addressMunicipalityCode' ? '[0-9]{7}' : null" [disabled]="saving()" />
+          }
+        </label>
+      }
+    </form>
+  </mat-dialog-content>
+  <mat-dialog-actions align="end">
+    <button type="button" [disabled]="saving()" (click)="close()">{{ 'ispProvider.close' | transloco }}</button>
+    <button type="button" [disabled]="saving()" (click)="save(recordForm)">{{ (saving() ? 'ispProvider.saving' : action ? 'ispProvider.confirm' : 'ispProvider.save') | transloco }}</button>
+  </mat-dialog-actions>
+</ng-template>
