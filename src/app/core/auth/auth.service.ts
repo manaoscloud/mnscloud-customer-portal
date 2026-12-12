@@ -2,6 +2,7 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { ApiService } from '../../services/api.service';
 import type { AuthResponse, CustomerPortalUser } from '../../models/session.model';
+import { IspBrandService } from '../theme/isp-brand.service';
 
 const JWT_KEY = 'mnscloud_customer_portal_jwt';
 const USER_KEY = 'mnscloud_customer_portal_user';
@@ -10,6 +11,7 @@ const USER_KEY = 'mnscloud_customer_portal_user';
 export class AuthService {
   private readonly api = inject(ApiService);
   private readonly router = inject(Router);
+  private readonly ispBrand = inject(IspBrandService);
   private readonly userState = signal<CustomerPortalUser | null>(this.readStoredUser());
 
   readonly user = this.userState.asReadonly();
@@ -41,6 +43,7 @@ export class AuthService {
     localStorage.removeItem(JWT_KEY);
     localStorage.removeItem(USER_KEY);
     this.userState.set(null);
+    this.ispBrand.clear();
     void this.router.navigateByUrl('/auth/login');
   }
 
