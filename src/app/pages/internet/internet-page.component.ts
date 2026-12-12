@@ -69,7 +69,9 @@ import {
         <div class="card success-banner" role="status">
           <mat-icon>check_circle</mat-icon>
           <div>
-            <strong>{{ 'internet.cancelProtocol' | transloco }} {{ cancelResult()?.protocol }}</strong>
+            <strong
+              >{{ 'internet.cancelProtocol' | transloco }} {{ cancelResult()?.protocol }}</strong
+            >
             <p style="margin: 4px 0 0 0;">{{ 'internet.cancelRemovalNotice' | transloco }}</p>
           </div>
         </div>
@@ -122,7 +124,8 @@ import {
               <div class="name">
                 <h2>{{ sub.planName }}</h2>
                 <small>
-                  #{{ sub.subscriptionID }} · {{ speed(sub.downloadKbps) }} / {{ speed(sub.uploadKbps) }}
+                  #{{ sub.subscriptionID }} · {{ speed(sub.downloadKbps) }} /
+                  {{ speed(sub.uploadKbps) }}
                   @if (sub.technology) {
                     · {{ sub.technology }}
                   }
@@ -148,7 +151,10 @@ import {
             @if (sub.pendingPlanName) {
               <div class="pending-plan-banner">
                 <mat-icon>schedule</mat-icon>
-                <span>{{ 'internet.pendingPlanChange' | transloco }}: <strong>{{ sub.pendingPlanName }}</strong></span>
+                <span
+                  >{{ 'internet.pendingPlanChange' | transloco }}:
+                  <strong>{{ sub.pendingPlanName }}</strong></span
+                >
               </div>
             }
 
@@ -185,7 +191,10 @@ import {
                 <div class="comodato-info">
                   <strong>{{ 'internet.equipmentComodato' | transloco }}:</strong>
                   @for (eq of sub.equipments; track eq.serialNumber) {
-                    <span>{{ eq.serialNumber }} {{ eq.macAddress ? '(' + eq.macAddress + ')' : '' }}</span>
+                    <span
+                      >{{ eq.serialNumber }}
+                      {{ eq.macAddress ? '(' + eq.macAddress + ')' : '' }}</span
+                    >
                   }
                 </div>
               </div>
@@ -197,24 +206,46 @@ import {
                 <div class="billing-block-banner" role="alert">
                   <mat-icon>warning</mat-icon>
                   <span>
-                    {{ 'internet.billingBlockBanner' | transloco: { date: formatDate(st.billingBlockFrom) } }}
+                    {{
+                      'internet.billingBlockBanner'
+                        | transloco: { date: formatDate(st.billingBlockFrom) }
+                    }}
                   </span>
                 </div>
               }
 
               <div class="status-panel">
-                <div class="status-indicator" [class.online]="st.isOnline === 1">
-                  <span class="dot"></span>
-                  <strong>
-                    {{ (st.isOnline === 1 ? 'internet.online' : 'internet.offline') | transloco }}
-                  </strong>
-                </div>
-                <div class="status-metrics">
-                  <span>
-                    {{ 'internet.trafficMonth' | transloco }}:
-                    ↓ {{ traffic(st.monthlyDownloadBytes) }} · ↑ {{ traffic(st.monthlyUploadBytes) }}
-                  </span>
-                </div>
+                @if (st.metricsAvailable === 1) {
+                  <div class="status-indicator" [class.online]="st.isOnline === 1">
+                    <span class="dot"></span>
+                    <strong>
+                      {{ (st.isOnline === 1 ? 'internet.online' : 'internet.offline') | transloco }}
+                    </strong>
+                  </div>
+                  <div class="status-metrics">
+                    @if (st.isOnline === 1 && st.sessionStartedAt) {
+                      <span>
+                        {{
+                          'internet.connectedSince'
+                            | transloco: { date: formatDate(st.sessionStartedAt) }
+                        }}
+                      </span>
+                    }
+                    <span>
+                      {{ 'internet.trafficMonth' | transloco }}: ↓
+                      {{ traffic(st.monthlyDownloadBytes) }} · ↑
+                      {{ traffic(st.monthlyUploadBytes) }}
+                    </span>
+                  </div>
+                } @else {
+                  <div class="status-indicator">
+                    <span class="dot"></span>
+                    <strong>{{ 'internet.statusNotMeasured' | transloco }}</strong>
+                  </div>
+                  <div class="status-metrics">
+                    <span>{{ 'internet.metricsNotMeasured' | transloco }}</span>
+                  </div>
+                }
               </div>
 
               @if (st.activeSuspension; as activeSusp) {
@@ -223,7 +254,9 @@ import {
                     <div class="suspension-card-title">
                       <mat-icon>pause_circle</mat-icon>
                       <strong>{{ 'internet.activeSuspensionTitle' | transloco }}</strong>
-                      <span class="badge warning">{{ suspensionState(activeSusp.state) | transloco }}</span>
+                      <span class="badge warning">{{
+                        suspensionState(activeSusp.state) | transloco
+                      }}</span>
                     </div>
                     <button
                       matButton="outlined"
@@ -244,7 +277,9 @@ import {
                     }
                     @if (activeSusp.startsAt || activeSusp.endsAt) {
                       <span>
-                        <span class="meta-label">{{ 'internet.suspensionPeriod' | transloco }}:</span>
+                        <span class="meta-label"
+                          >{{ 'internet.suspensionPeriod' | transloco }}:</span
+                        >
                         {{ formatDate(activeSusp.startsAt) }} – {{ formatDate(activeSusp.endsAt) }}
                       </span>
                     }
@@ -268,32 +303,19 @@ import {
               }
 
               @if (canSuspend(statuses()[sub.subscriptionUUID])) {
-                <button
-                  matButton="outlined"
-                  type="button"
-                  (click)="openSuspend(sub)"
-                >
+                <button matButton="outlined" type="button" (click)="openSuspend(sub)">
                   <mat-icon>pause_circle</mat-icon>
                   {{ 'internet.suspendAction' | transloco }}
                 </button>
               }
 
               @if (sub.effectiveState === 'active' || sub.status === 'active') {
-                <button
-                  matButton="outlined"
-                  type="button"
-                  (click)="openChangePlan(sub)"
-                >
+                <button matButton="outlined" type="button" (click)="openChangePlan(sub)">
                   <mat-icon>upgrade</mat-icon>
                   {{ 'internet.changePlanAction' | transloco }}
                 </button>
 
-                <button
-                  matButton="outlined"
-                  color="warn"
-                  type="button"
-                  (click)="openCancel(sub)"
-                >
+                <button matButton="outlined" color="warn" type="button" (click)="openCancel(sub)">
                   <mat-icon>cancel</mat-icon>
                   {{ 'internet.cancelSubscriptionAction' | transloco }}
                 </button>
@@ -321,7 +343,9 @@ import {
                 {{ 'internet.noticesTitle' | transloco }}
               </h3>
               @if (noticesError()[sub.subscriptionUUID]) {
-                <p class="notices-error" role="alert">{{ 'internet.noticesLoadError' | transloco }}</p>
+                <p class="notices-error" role="alert">
+                  {{ 'internet.noticesLoadError' | transloco }}
+                </p>
               } @else if ((notices()[sub.subscriptionUUID] ?? []).length === 0) {
                 <p class="notices-empty">{{ 'internet.noticesEmpty' | transloco }}</p>
               } @else {
@@ -358,7 +382,9 @@ import {
               </div>
             } @else {
               <div class="field-block">
-                <label class="field-label" for="plan-select">{{ 'internet.selectPlan' | transloco }}</label>
+                <label class="field-label" for="plan-select">{{
+                  'internet.selectPlan' | transloco
+                }}</label>
                 <select
                   id="plan-select"
                   class="plan-select"
@@ -366,7 +392,10 @@ import {
                   (change)="selectedPlanUUID.set($any($event.target).value)"
                 >
                   @for (plan of eligiblePlans(); track plan.planUUID) {
-                    <option [value]="plan.planUUID">{{ plan.name }} ({{ speed(plan.downloadKbps) }} / {{ speed(plan.uploadKbps) }})</option>
+                    <option [value]="plan.planUUID">
+                      {{ plan.name }} ({{ speed(plan.downloadKbps) }} /
+                      {{ speed(plan.uploadKbps) }})
+                    </option>
                   }
                 </select>
               </div>
@@ -378,10 +407,25 @@ import {
               (input)="changePlanNotes.set($any($event.target).value)"
             ></textarea>
             <div class="modal-actions">
-              <button matButton="outlined" type="button" (click)="closeDialogs()" [disabled]="changingPlan()">
+              <button
+                matButton="outlined"
+                type="button"
+                (click)="closeDialogs()"
+                [disabled]="changingPlan()"
+              >
                 Cancelar
               </button>
-              <button matButton="filled" type="button" (click)="submitChangePlan()" [disabled]="changingPlan() || loadingPlans() || !selectedPlanUUID() || eligiblePlans().length === 0">
+              <button
+                matButton="filled"
+                type="button"
+                (click)="submitChangePlan()"
+                [disabled]="
+                  changingPlan() ||
+                  loadingPlans() ||
+                  !selectedPlanUUID() ||
+                  eligiblePlans().length === 0
+                "
+              >
                 {{ 'internet.changePlanSubmit' | transloco }}
               </button>
             </div>
@@ -403,10 +447,21 @@ import {
               (input)="cancelReason.set($any($event.target).value)"
             ></textarea>
             <div class="modal-actions">
-              <button matButton="outlined" type="button" (click)="closeDialogs()" [disabled]="cancelling()">
+              <button
+                matButton="outlined"
+                type="button"
+                (click)="closeDialogs()"
+                [disabled]="cancelling()"
+              >
                 Voltar
               </button>
-              <button matButton="filled" color="warn" type="button" (click)="submitCancel()" [disabled]="cancelling()">
+              <button
+                matButton="filled"
+                color="warn"
+                type="button"
+                (click)="submitCancel()"
+                [disabled]="cancelling()"
+              >
                 {{ 'internet.cancelConfirm' | transloco }}
               </button>
             </div>
@@ -451,7 +506,10 @@ import {
                 (input)="onSuspendDaysInput($any($event.target).value)"
               />
               <small class="field-hint">
-                {{ 'internet.suspendDaysHint' | transloco: { max: suspendMaxDaysFor(sub.subscriptionUUID) } }}
+                {{
+                  'internet.suspendDaysHint'
+                    | transloco: { max: suspendMaxDaysFor(sub.subscriptionUUID) }
+                }}
               </small>
             </div>
 
@@ -468,7 +526,12 @@ import {
             }
 
             <div class="modal-actions">
-              <button matButton="outlined" type="button" (click)="closeDialogs()" [disabled]="suspending()">
+              <button
+                matButton="outlined"
+                type="button"
+                (click)="closeDialogs()"
+                [disabled]="suspending()"
+              >
                 {{ 'internet.dialogCancel' | transloco }}
               </button>
               <button
@@ -500,7 +563,12 @@ import {
               <p class="form-error" role="alert">{{ actionErrorKey()! | transloco }}</p>
             }
             <div class="modal-actions">
-              <button matButton="outlined" type="button" (click)="closeDialogs()" [disabled]="endingSuspension()">
+              <button
+                matButton="outlined"
+                type="button"
+                (click)="closeDialogs()"
+                [disabled]="endingSuspension()"
+              >
                 {{ 'internet.dialogBack' | transloco }}
               </button>
               <button
@@ -935,9 +1003,9 @@ export class InternetPageComponent {
 
   async loadStatus(uuid: string): Promise<void> {
     try {
-      const response = await this.api.get<ApiEnvelope<{ status: CustomerPortalIspSubscriptionStatus }>>(
-        `customer-portal/isp/subscriptions/${uuid}/status`,
-      );
+      const response = await this.api.get<
+        ApiEnvelope<{ status: CustomerPortalIspSubscriptionStatus }>
+      >(`customer-portal/isp/subscriptions/${uuid}/status`);
       if (response.data?.status) {
         const normalized = normalizeSubscriptionStatus(response.data.status);
         this.statuses.update((prev) => ({ ...prev, [uuid]: normalized }));
@@ -1120,10 +1188,12 @@ export class InternetPageComponent {
     if (!sub || !planUUID || this.eligiblePlans().length === 0) return;
     this.changingPlan.set(true);
     try {
-      const response = await this.api.post<ApiEnvelope<{ item: CustomerPortalIspChangePlanResult }>>(
-        `customer-portal/isp/subscriptions/${sub.subscriptionUUID}/change-plan`,
-        { planUUID, notes: this.changePlanNotes() },
-      );
+      const response = await this.api.post<
+        ApiEnvelope<{ item: CustomerPortalIspChangePlanResult }>
+      >(`customer-portal/isp/subscriptions/${sub.subscriptionUUID}/change-plan`, {
+        planUUID,
+        notes: this.changePlanNotes(),
+      });
       const pendingName = response.data?.item?.pendingPlanName;
       if (pendingName) {
         this.changePlanSuccess.set(`Alteração para ${pendingName} solicitada com sucesso!`);
