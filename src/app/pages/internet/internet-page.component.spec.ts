@@ -47,6 +47,7 @@ const SUBSCRIPTION: CustomerPortalIspSubscription = {
 
 const STATUS: CustomerPortalIspSubscriptionStatus = {
   subscriptionUUID: 'sub-1',
+  metricsAvailable: 1,
   isOnline: 1,
   ipAddress: '100.64.10.20',
   username: 'user101',
@@ -96,10 +97,14 @@ describe('internet model', () => {
     expect(canRequestSuspension(withActive)).toBe(false);
 
     expect(
-      canRequestSuspension(normalizeSubscriptionStatus({ ...STATUS, suspendEnabled: 0, suspendAvailable: 1 })),
+      canRequestSuspension(
+        normalizeSubscriptionStatus({ ...STATUS, suspendEnabled: 0, suspendAvailable: 1 }),
+      ),
     ).toBe(false);
     expect(
-      canRequestSuspension(normalizeSubscriptionStatus({ ...STATUS, suspendEnabled: 1, suspendAvailable: 0 })),
+      canRequestSuspension(
+        normalizeSubscriptionStatus({ ...STATUS, suspendEnabled: 1, suspendAvailable: 0 }),
+      ),
     ).toBe(false);
   });
 
@@ -228,10 +233,7 @@ describe('internet model', () => {
       ),
     ).toBe('internet.errors.subscriptionNotFound');
     expect(
-      mapIspPortalErrorKey(
-        new ApiError('Forbidden', 403),
-        'internet.errors.suspensionFailed',
-      ),
+      mapIspPortalErrorKey(new ApiError('Forbidden', 403), 'internet.errors.suspensionFailed'),
     ).toBe('internet.errors.permissionDenied');
     // Must not match by substring
     expect(
@@ -299,6 +301,40 @@ describe('InternetPageComponent', () => {
     expect(fixture.componentInstance.subscriptions()[0].planName).toBe('Fibra 500M');
   });
 
+  it('shows measured status and traffic, or a not-measured state without fake numbers', async () => {
+    const fixture = TestBed.createComponent(InternetPageComponent);
+    await fixture.componentInstance.load();
+    fixture.detectChanges();
+    let text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain(en['internet.online']);
+    expect(text).toContain('40.0 GB');
+
+    apiGet.mockImplementation((path: string) => {
+      if (path.includes('/status')) {
+        return Promise.resolve({
+          data: {
+            status: {
+              ...STATUS,
+              metricsAvailable: 0,
+              isOnline: null,
+              sessionStartedAt: null,
+              monthlyDownloadBytes: null,
+              monthlyUploadBytes: null,
+            },
+          },
+        });
+      }
+      if (path.includes('/notices')) return Promise.resolve({ data: { items: [] } });
+      return Promise.resolve({ data: { items: [SUBSCRIPTION] } });
+    });
+    await fixture.componentInstance.load();
+    fixture.detectChanges();
+    text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain(en['internet.statusNotMeasured']);
+    expect(text).not.toContain(en['internet.offline']);
+    expect(text).not.toContain('0 GB');
+  });
+
   it('triggers trust unlock when requested', async () => {
     const fixture = TestBed.createComponent(InternetPageComponent);
     const component = fixture.componentInstance;
@@ -325,7 +361,12 @@ describe('InternetPageComponent', () => {
 
     const eligibleList = [
       { planUUID: planUUID1, name: 'Fibra 600M Turbo', downloadKbps: 600000, uploadKbps: 300000 },
-      { planUUID: planUUID2, name: 'Fibra 1 Giga Gamer', downloadKbps: 1000000, uploadKbps: 500000 },
+      {
+        planUUID: planUUID2,
+        name: 'Fibra 1 Giga Gamer',
+        downloadKbps: 1000000,
+        uploadKbps: 500000,
+      },
     ];
 
     apiGet.mockImplementation((path: string) => {
@@ -711,8 +752,6 @@ describe('InternetPageComponent', () => {
     await component.submitSuspend();
     fixture.detectChanges();
     expect(component.actionErrorKey()).toBe('internet.errors.subscriptionNotFound');
-    expect((fixture.nativeElement as HTMLElement).textContent).toContain(
-      'Subscription not found.',
-    );
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Subscription not found.');
   });
 });

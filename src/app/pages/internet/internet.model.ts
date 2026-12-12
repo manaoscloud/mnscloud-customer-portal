@@ -73,10 +73,7 @@ export type CustomerPortalIspSuspensionRequest = {
 };
 
 export type CustomerPortalIspNoticeKind =
-  | 'billing_notice'
-  | 'hold_started'
-  | 'hold_released'
-  | 'suspension_requested';
+  'billing_notice' | 'hold_started' | 'hold_released' | 'suspension_requested';
 
 export type CustomerPortalIspNotice = {
   noticeUUID: string;
@@ -90,12 +87,15 @@ export type CustomerPortalIspNotice = {
 
 export type CustomerPortalIspSubscriptionStatus = {
   subscriptionUUID: string;
-  isOnline: number;
+  /** 1 when RADIUS accounting observed the connection; 0 = not measured (metrics below are null). */
+  metricsAvailable?: number;
+  isOnline: number | null;
   ipAddress: string | null;
   username: string | null;
   sessionStartedAt: string | null;
-  monthlyDownloadBytes: number;
-  monthlyUploadBytes: number;
+  monthlyDownloadBytes: number | null;
+  monthlyUploadBytes: number | null;
+  lastObservedAt?: string | null;
   suspendEnabled?: number | boolean;
   suspendMaxDays?: number;
   suspendAvailable?: number | boolean;
@@ -160,9 +160,7 @@ export function isTruthyFlag(value: number | boolean | null | undefined): boolea
   return value === 1 || value === true;
 }
 
-export function normalizeActiveSuspension(
-  raw: unknown,
-): CustomerPortalIspActiveSuspension | null {
+export function normalizeActiveSuspension(raw: unknown): CustomerPortalIspActiveSuspension | null {
   const rec = asRecord(raw);
   if (!rec) return null;
   const holdUUID = readString(rec['holdUUID'], rec['HoldUUID'], rec['uuid'], rec['IshUUID']);
@@ -176,9 +174,7 @@ export function normalizeActiveSuspension(
   };
 }
 
-export function normalizeSuspensionResult(
-  raw: unknown,
-): CustomerPortalIspSuspensionResult | null {
+export function normalizeSuspensionResult(raw: unknown): CustomerPortalIspSuspensionResult | null {
   const rec = asRecord(raw);
   if (!rec) return null;
   const holdUUID = readString(rec['holdUUID'], rec['HoldUUID'], rec['uuid'], rec['IshUUID']) ?? '';
@@ -298,8 +294,7 @@ export function noticeKindKey(kind: string | null | undefined): string {
 }
 
 export function mapIspPortalErrorKey(error: unknown, fallbackKey: string): string {
-  const message =
-    error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   const trimmed = message.trim();
   if (trimmed) {
     const mapped = KNOWN_ISP_PORTAL_ERRORS.get(trimmed);
