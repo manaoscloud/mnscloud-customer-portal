@@ -96,6 +96,13 @@ export const routes: Routes = [
           import('./pages/vps/vps-page.component').then((m) => m.VpsPageComponent),
       },
       {
+        path: 'isp-provider',
+        loadComponent: () =>
+          import('./pages/isp-provider/isp-provider-page.component').then(
+            (m) => m.IspProviderPageComponent,
+          ),
+      },
+      {
         path: 'internet',
         loadComponent: () =>
           import('./pages/internet/internet-page.component').then(

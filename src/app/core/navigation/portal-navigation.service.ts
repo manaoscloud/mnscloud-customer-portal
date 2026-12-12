@@ -12,7 +12,8 @@ export function sectionOf(path: string): string {
 /**
  * Hides only the menu entries the API marks as not visible. An entry the API does not list (a
  * section shipping elsewhere) and a failed request keep the full menu: the menu is a convenience,
- * every module route still checks access on the server.
+ * every module route still checks access on the server. ISP provider is the exception: it stays
+ * hidden until its account collection confirms a published account.
  */
 export function filterMenu<T extends { items: { path: string }[] }>(
   groups: T[],
@@ -29,17 +30,23 @@ export function filterMenu<T extends { items: { path: string }[] }>(
 @Injectable({ providedIn: 'root' })
 export class PortalNavigationService {
   private readonly api = inject(ApiService);
-  readonly hidden = signal<ReadonlySet<string>>(new Set());
+  readonly hidden = signal<ReadonlySet<string>>(new Set(['isp-provider']));
+  private generation = 0;
 
   async load(): Promise<void> {
-    try {
-      const response = await this.api.get<NavigationResponse>('customer-portal/navigation');
-      const items = Array.isArray(response?.data?.items) ? response.data.items : [];
-      this.hidden.set(
-        new Set(items.filter((item) => item && item.visible === false).map((item) => item.section)),
-      );
-    } catch {
-      this.hidden.set(new Set());
-    }
+    const generation = ++this.generation;
+    // Provider navigation is opt-in: never flash it while scope is still unknown.
+    this.hidden.update(hidden => new Set([...hidden, 'isp-provider']));
+    const [navigation, accounts] = await Promise.allSettled([
+      this.api.get<NavigationResponse>('customer-portal/navigation'),
+      this.api.get<{ data?: { items?: unknown[] } }>('customer-portal/isp/accounts?limit=1&offset=0'),
+    ]);
+    if (generation !== this.generation) return;
+    const items = navigation.status === 'fulfilled' && Array.isArray(navigation.value?.data?.items)
+      ? navigation.value.data.items : [];
+    const hidden = new Set(items.filter(item => item && item.visible === false).map(item => item.section));
+    if (accounts.status !== 'fulfilled' || !Array.isArray(accounts.value?.data?.items) ||
+      accounts.value.data.items.length === 0) hidden.add('isp-provider');
+    this.hidden.set(hidden);
   }
 }
