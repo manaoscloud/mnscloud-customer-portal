@@ -51,6 +51,17 @@
       </dl>
       @if (!enabled(detail['IdentityComplete'])) { <p>{{ 'ispProvider.identityRequired' | transloco }}</p> }
       @if (!enabled(detail['GrowthAvailable'])) { <p>{{ 'ispProvider.contractRequired' | transloco }}</p> }
+      <section class="brand-card card">
+        <h3>{{ 'ispProvider.brand.title' | transloco }}</h3>
+        <p>{{ 'ispProvider.brand.description' | transloco }}</p>
+        @if (brandError()) { <p role="alert" class="error">{{ brandError() | transloco }}</p> }
+        <form #brandForm class="brand-form" (submit)="$event.preventDefault(); saveBrand(brandForm)">
+          <label>{{ 'ispProvider.brand.name' | transloco }}<input name="brandName" [(ngModel)]="brandName" maxlength="120" [disabled]="!canWriteBrand() || brandSaving()" /></label>
+          <label>{{ 'ispProvider.brand.logoUrl' | transloco }}<input name="brandLogoUrl" type="url" maxlength="500" placeholder="https://" [(ngModel)]="brandLogoUrl" [disabled]="!canWriteBrand() || brandSaving()" /></label>
+          <label>{{ 'ispProvider.brand.primaryColor' | transloco }}<input name="brandPrimaryColor" type="text" pattern="#[0-9A-Fa-f]{6}" maxlength="7" placeholder="#RRGGBB" [(ngModel)]="brandPrimaryColor" [disabled]="!canWriteBrand() || brandSaving()" /></label>
+          @if (canWriteBrand()) { <button type="submit" [disabled]="brandSaving()">{{ (brandSaving() ? 'ispProvider.saving' : 'ispProvider.brand.save') | transloco }}</button> }
+        </form>
+      </section>
     }
     @if (section() !== 'summary' && !loading()) {
       @if (!rows().length && !error()) { <p>{{ 'ispProvider.empty' | transloco }}</p> }

@@ -31,6 +31,7 @@ export function filterMenu<T extends { items: { path: string }[] }>(
 export class PortalNavigationService {
   private readonly api = inject(ApiService);
   readonly hidden = signal<ReadonlySet<string>>(new Set(['isp-provider']));
+  readonly loaded = signal(false);
   private generation = 0;
 
   async load(): Promise<void> {
@@ -48,5 +49,8 @@ export class PortalNavigationService {
     if (accounts.status !== 'fulfilled' || !Array.isArray(accounts.value?.data?.items) ||
       accounts.value.data.items.length === 0) hidden.add('isp-provider');
     this.hidden.set(hidden);
+    this.loaded.set(true);
   }
+
+  hasSection(section: string): boolean { return !this.hidden().has(section); }
 }

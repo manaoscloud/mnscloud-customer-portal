@@ -7,6 +7,10 @@ button:disabled { opacity: .55; cursor: default; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin: 16px 0; }
 .records, .summary { display: grid; gap: 12px; }
 .summary { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); padding: 20px; }
+.brand-card { margin-top: 16px; padding: 20px; }
+.brand-card h3 { margin: 0; }
+.brand-card p { color: var(--muted); }
+.brand-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 12px; }
 .record { padding: 20px; overflow-wrap: anywhere; }
 dl { margin: 0; display: flex; flex-wrap: wrap; gap: 24px; }
 dt { color: var(--mat-sys-on-surface-variant); font-size: .85rem; }
@@ -15,3 +19,4 @@ dd { margin: 4px 0 0; }
 .lookup-search { display: flex; gap: 6px; }
 .error { color: var(--mat-sys-error); }
 @media (max-width: 600px) { .form-grid { grid-template-columns: minmax(0, 1fr); } .toolbar > label { width: 100%; } }
+@media (max-width: 760px) { .brand-form { grid-template-columns: minmax(0, 1fr); } }
