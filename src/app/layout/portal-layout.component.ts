@@ -16,6 +16,7 @@ import { NAV_SECTIONS } from '../core/navigation/portal-menu';
 import { LanguagePickerComponent } from '../core/i18n/language-picker.component';
 import { PortalI18nService } from '../core/i18n/portal-i18n.service';
 import { ThemeService } from '../core/theme/theme.service';
+import { IspBrandService } from '../core/theme/isp-brand.service';
 import type { CustomerPortalRole } from '../models/session.model';
 
 const ROLES: readonly CustomerPortalRole[] = ['CUSTOMER_OWNER', 'CUSTOMER_ADMIN', 'CUSTOMER_USER'];
@@ -45,9 +46,13 @@ const ROLES: readonly CustomerPortalRole[] = ['CUSTOMER_OWNER', 'CUSTOMER_ADMIN'
         [opened]="!isMobile()"
       >
         <div class="brand">
-          <span class="brand-mark">M</span>
+          @if (ispBrand.brand(); as brand) {
+            @if (brand.logoUrl) {
+              <img class="brand-logo" [src]="brand.logoUrl" [alt]="brand.name" (error)="onLogoError($event)" />
+            } @else { <span class="brand-mark">M</span> }
+          } @else { <span class="brand-mark">M</span> }
           <span>
-            MNSCloud
+            {{ ispBrand.brand()?.name || 'MNSCloud' }}
             <small>{{ 'app.title' | transloco }}</small>
           </span>
         </div>
@@ -78,6 +83,14 @@ const ROLES: readonly CustomerPortalRole[] = ['CUSTOMER_OWNER', 'CUSTOMER_ADMIN'
             </button>
           }
           <span class="topbar-title">{{ 'app.title' | transloco }}</span>
+          @if (ispBrand.brand(); as brand) {
+            <span class="provider-brand" [attr.title]="brand.name">
+              @if (brand.logoUrl) {
+                <img [src]="brand.logoUrl" [alt]="brand.name" (error)="onLogoError($event)" />
+              }
+              <span>{{ brand.name }}</span>
+            </span>
+          }
 
           <mcp-language-picker />
 
@@ -134,13 +147,19 @@ const ROLES: readonly CustomerPortalRole[] = ['CUSTOMER_OWNER', 'CUSTOMER_ADMIN'
 export class PortalLayoutComponent {
   readonly auth = inject(AuthService);
   readonly theme = inject(ThemeService);
+  readonly ispBrand = inject(IspBrandService);
   private readonly i18n = inject(PortalI18nService);
   private readonly navigation = inject(PortalNavigationService);
   /** Menu filtered by the sections the API reports as unavailable to this portal user. */
   readonly sections = computed(() => filterMenu(NAV_SECTIONS, this.navigation.hidden()));
 
   constructor() {
-    void this.navigation.load();
+    void this.loadBrand();
+  }
+
+  private async loadBrand(): Promise<void> {
+    await this.navigation.load();
+    if (this.navigation.hasSection('internet')) await this.ispBrand.load();
   }
 
   readonly isMobile = toSignal(
@@ -171,5 +190,10 @@ export class PortalLayoutComponent {
 
   closeOnMobile(drawer: MatSidenav): void {
     if (this.isMobile()) void drawer.close();
+  }
+
+  onLogoError(event: Event): void {
+    const image = event.target as HTMLImageElement | null;
+    if (image) image.style.display = 'none';
   }
 }

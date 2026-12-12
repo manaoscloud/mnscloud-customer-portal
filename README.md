@@ -46,6 +46,10 @@ If `apiBaseUrl` is empty, the app falls back to same-origin `/api/v1`.
   `html` in `src/styles.scss` (`--surface`, `--border`, `--muted`, `--success`, ...), never fixed
   colors, so both schemes and white-label branding keep working. `--tenant-primary-color` is the
   brand accent hook.
+- Subscriber sessions with the I5 Internet section request `GET /customer-portal/isp/brand`. A
+  returned provider brand replaces the shell name/logo and Material primary tokens; a missing brand
+  leaves the default shell unchanged. The provider editor writes the account brand through the
+  revisioned `/customer-portal/isp/accounts/:accountUUID/brand` contract.
 - Fonts are bundled from npm (`@fontsource-variable/inter`, `material-icons`); do not add third-party
   font or icon CDNs.
 

@@ -46,6 +46,11 @@ export class IspProviderPageComponent {
   readonly saving = signal(false);
   readonly error = signal('');
   readonly formError = signal('');
+  readonly brandSaving = signal(false);
+  readonly brandError = signal('');
+  brandName = '';
+  brandLogoUrl = '';
+  brandPrimaryColor = '';
   readonly lookups = signal<Record<string, Row[]>>({});
   readonly lookupTotals = signal<Record<string, number>>({});
   readonly lookupLoading = signal<Record<string, boolean>>({});
@@ -111,6 +116,7 @@ export class IspProviderPageComponent {
   private invalidate() {
     ++this.generation; ++this.editorGeneration;
     this.account.set(null); this.summary.set(null); this.rows.set([]); this.total.set(0);
+    this.brandName = ''; this.brandLogoUrl = ''; this.brandPrimaryColor = ''; this.brandError.set('');
     this.loading.set(false); this.dialog?.close();
   }
   async loadRecords(offset = 0) {
@@ -131,6 +137,7 @@ export class IspProviderPageComponent {
         if (generation !== this.generation) return;
         this.summary.set(response.data.item);
         this.account.set(response.data.item);
+        this.readBrand(response.data.item);
       } else {
         const response = await this.api.get<ApiEnvelope<Page<Row>>>(`${this.endpoint(account)}/${section}?${query}`);
         if (generation !== this.generation) return;
@@ -143,6 +150,37 @@ export class IspProviderPageComponent {
     } finally {
       if (generation === this.generation) this.loading.set(false);
     }
+  }
+
+  canWriteBrand(account = this.account()): boolean {
+    return !!account && (enabled(account['CanWriteBrand']) || enabled(account['CanWriteAccount']));
+  }
+
+  private readBrand(row: Row): void {
+    this.brandName = String(row['IanBrandName'] ?? '');
+    this.brandLogoUrl = String(row['IanBrandLogoUrl'] ?? '');
+    this.brandPrimaryColor = String(row['IanBrandPrimaryColor'] ?? '');
+  }
+
+  async saveBrand(form: HTMLFormElement): Promise<void> {
+    const account = this.account();
+    if (!account || !this.canWriteBrand() || this.brandSaving() || !form.reportValidity()) return;
+    this.brandSaving.set(true); this.brandError.set('');
+    try {
+      const response = await this.api.put<ApiEnvelope<{ item: Row }>>(
+        `${BASE}/${encodeURIComponent(account.IanUUID)}/brand`, {
+          name: this.brandName.trim() || null,
+          logoUrl: this.brandLogoUrl.trim() || null,
+          primaryColor: this.brandPrimaryColor.trim() || null,
+          revision: account['IanRevision'],
+        });
+      const updated = response.data.item;
+      this.account.set({ ...account, ...updated });
+      this.summary.set({ ...this.summary(), ...updated });
+      this.readBrand(updated);
+    } catch (error) {
+      this.brandError.set(errorKey(error));
+    } finally { this.brandSaving.set(false); }
   }
   open(row: Row | null = null, action: Action | null = null) {
     if (this.saving() || !this.writable() || (action && (!row || !actions(row).includes(action)))) return;

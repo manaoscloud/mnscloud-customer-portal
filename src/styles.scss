@@ -316,6 +316,14 @@ mcp-connection-test-page {
   background: var(--tenant-primary-color);
 }
 
+.brand-logo {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
 .brand small {
   display: block;
   color: var(--muted);
@@ -426,6 +434,25 @@ mcp-connection-test-page {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.provider-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 12px;
+  font-weight: 650;
+  color: var(--tenant-primary-color);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.provider-brand img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  border-radius: 6px;
 }
 
 .user-chip {
