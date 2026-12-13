@@ -44,6 +44,10 @@ export class ApiService {
     return this.request<T>('POST', endpoint, body);
   }
 
+  async postBlob(endpoint: string, body?: unknown): Promise<Blob> {
+    return this.request<Blob>('POST', endpoint, body, true);
+  }
+
   /** Multipart upload: the browser sets the content type and boundary. */
   async postForm<T>(endpoint: string, form: FormData): Promise<T> {
     return this.request<T>('POST', endpoint, form);
@@ -51,6 +55,11 @@ export class ApiService {
 
   async put<T>(endpoint: string, body?: unknown): Promise<T> {
     return this.request<T>('PUT', endpoint, body);
+  }
+
+  /** Sends one raw multipart-upload part without JSON encoding. */
+  async putBinary<T>(endpoint: string, body: Blob, contentType = 'application/octet-stream'): Promise<T> {
+    return this.request<T>('PUT', endpoint, body, false, contentType);
   }
 
   async delete<T>(endpoint: string): Promise<T> {
@@ -62,15 +71,17 @@ export class ApiService {
     endpoint: string,
     body?: unknown,
     binary = false,
+    contentType?: string,
   ): Promise<T> {
     const token = localStorage.getItem('mnscloud_customer_portal_jwt');
     const response = await fetch(`${this.runtime.apiBaseUrl}/${endpoint.replace(/^\/+/, '')}`, {
       method,
       headers: {
-        ...(body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+        ...(body instanceof FormData || body instanceof Blob ? {} : { 'Content-Type': 'application/json' }),
+        ...(contentType ? { 'Content-Type': contentType } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
+      body: body === undefined ? undefined : body instanceof FormData || body instanceof Blob ? body : JSON.stringify(body),
     });
 
     if (response.ok && binary) return (await response.blob()) as T;

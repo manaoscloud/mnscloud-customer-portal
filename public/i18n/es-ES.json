@@ -1854,5 +1854,21 @@
   "ispProvider.field.reason": "Motivo",
   "ispProvider.field.date": "Fecha de cancelación",
   "ispProvider.value.measuring": "En medición",
-  "ispProvider.value.billed": "Facturado"
+  "ispProvider.value.billed": "Facturado",
+  "ged.manage.title": "Gestionar documentos",
+  "ged.manage.description": "Organiza las carpetas y documentos de tu cuenta.",
+  "ged.manage.account": "Cuenta",
+  "ged.manage.newFolder": "Nueva carpeta",
+  "ged.manage.send": "Subir documentos",
+  "ged.manage.zip": "Descargar ZIP",
+  "ged.manage.folders": "Carpetas",
+  "ged.manage.documents": "Documentos",
+  "ged.manage.trash": "Papelera",
+  "ged.manage.restore": "Restaurar",
+  "ged.manage.reseller": "Esta cuenta usa el flujo de carga con revisión.",
+  "ged.manage.type": "Tipo de documento",
+  "ged.manage.cancel": "Cancelar",
+  "ged.manage.upload.networkError": "No se pudo completar la carga. Inténtalo de nuevo.",
+  "ged.manage.upload.quota": "No hay suficiente almacenamiento para este archivo.",
+  "ged.manage.upload.invalid": "El archivo supera 100 MiB o no es válido."
 }

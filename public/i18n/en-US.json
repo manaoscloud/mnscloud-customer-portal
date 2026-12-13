@@ -1854,5 +1854,21 @@
   "ispProvider.field.reason": "Reason",
   "ispProvider.field.date": "Cancellation date",
   "ispProvider.value.measuring": "Measuring",
-  "ispProvider.value.billed": "Billed"
+  "ispProvider.value.billed": "Billed",
+  "ged.manage.title": "Manage documents",
+  "ged.manage.description": "Organize folders and documents for your account.",
+  "ged.manage.account": "Account",
+  "ged.manage.newFolder": "New folder",
+  "ged.manage.send": "Upload documents",
+  "ged.manage.zip": "Download ZIP",
+  "ged.manage.folders": "Folders",
+  "ged.manage.documents": "Documents",
+  "ged.manage.trash": "Trash",
+  "ged.manage.restore": "Restore",
+  "ged.manage.reseller": "This account uses the review upload flow.",
+  "ged.manage.type": "Document type",
+  "ged.manage.cancel": "Cancel",
+  "ged.manage.upload.networkError": "The upload could not be completed. Try again.",
+  "ged.manage.upload.quota": "There is not enough storage available for this file.",
+  "ged.manage.upload.invalid": "The file exceeds 100 MiB or is invalid."
 }

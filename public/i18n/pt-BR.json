@@ -1854,5 +1854,21 @@
   "ispProvider.field.reason": "Motivo",
   "ispProvider.field.date": "Data do cancelamento",
   "ispProvider.value.measuring": "Em apuração",
-  "ispProvider.value.billed": "Faturado"
+  "ispProvider.value.billed": "Faturado",
+  "ged.manage.title": "Gerenciar documentos",
+  "ged.manage.description": "Organize as pastas e os documentos da sua conta.",
+  "ged.manage.account": "Conta",
+  "ged.manage.newFolder": "Nova pasta",
+  "ged.manage.send": "Enviar documentos",
+  "ged.manage.zip": "Baixar ZIP",
+  "ged.manage.folders": "Pastas",
+  "ged.manage.documents": "Documentos",
+  "ged.manage.trash": "Lixeira",
+  "ged.manage.restore": "Restaurar",
+  "ged.manage.reseller": "O envio para esta conta segue o fluxo de revisão.",
+  "ged.manage.type": "Tipo de documento",
+  "ged.manage.cancel": "Cancelar",
+  "ged.manage.upload.networkError": "Não foi possível concluir o upload. Tente novamente.",
+  "ged.manage.upload.quota": "O armazenamento disponível não é suficiente para este arquivo.",
+  "ged.manage.upload.invalid": "O arquivo excede o limite de 100 MiB ou é inválido."
 }
