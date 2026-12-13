@@ -1,64 +1,100 @@
-import { ApiError, ApiService } from '../../services/api.service';
+export const PART_SIZE = 8 * 1024 * 1024;
+export const MAX_PART_RETRIES = 3;
 
-export const GED_MAX_FILE_BYTES = 100 * 1024 * 1024;
-export const GED_PART_SIZE = 8 * 1024 * 1024;
+export type PartPlan = { number: number; start: number; end: number };
 
-export type GedUploadPlan = { partCount: number; partSize: number; parts: { number: number; start: number; end: number }[] };
+/** Client calls the uploader needs (the ApiService satisfies it). */
+export type UploadClient = {
+  post<T>(endpoint: string, body?: unknown, signal?: AbortSignal): Promise<T>;
+  putBinary<T>(endpoint: string, body: Blob, signal?: AbortSignal): Promise<T>;
+};
+export type UploadOptions = {
+  signal?: AbortSignal;
+  onProgress?: (sentBytes: number, totalBytes: number) => void;
+  sleep?: (ms: number) => Promise<void>;
+  sha256?: (file: Blob) => Promise<string>;
+  newUUID?: () => string;
+};
+export type UploadTarget = { documentUUID: string; revision: number; file: File };
 
-export function buildGedUploadPlan(size: number, partSize = GED_PART_SIZE): GedUploadPlan {
-  const safeSize = Math.max(0, size);
-  const partCount = Math.ceil(safeSize / partSize);
-  return { partCount, partSize, parts: Array.from({ length: partCount }, (_, i) => ({ number: i + 1, start: i * partSize, end: Math.min(safeSize, (i + 1) * partSize) })) };
+/** Parts of a file in upload order; numbers start at 1. */
+export function planParts(size: number, partSize = PART_SIZE): PartPlan[] {
+  const parts: PartPlan[] = [];
+  for (let start = 0, number = 1; start < size; start += partSize, number++) {
+    parts.push({ number, start, end: Math.min(size, start + partSize) });
+  }
+  return parts;
 }
 
-export function gedUploadErrorKey(error: unknown): string {
-  if (!(error instanceof ApiError)) return 'ged.manage.upload.networkError';
-  if (error.code === 'GED_STORAGE_QUOTA_EXCEEDED' || error.status === 409) return 'ged.manage.upload.quota';
-  if (error.status === 413 || error.status === 400) return 'ged.manage.upload.invalid';
-  return 'ged.manage.upload.networkError';
+export async function sha256Hex(file: Blob): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export type GedChunkUploadInput = { documentUUID: string; versionUUID: string; file: File; revision: number; onProgress?: (value: number) => void };
+const isAbort = (error: unknown) => error instanceof DOMException && error.name === 'AbortError';
 
-/** Browser-side protocol for the portal's 8 MiB multipart endpoints. */
-export class GedChunkedUploadService {
-  constructor(private readonly api: ApiService) {}
+/** A part is worth retrying on a network failure, a server error, a timeout or a rate limit. */
+export function isRetryable(error: unknown): boolean {
+  const status = (error as { status?: number } | null)?.status;
+  if (typeof status !== 'number') return !isAbort(error);
+  return status >= 500 || status === 408 || status === 429;
+}
 
-  async upload(input: GedChunkUploadInput, signal?: AbortSignal): Promise<void> {
-    if (!input.file.size || input.file.size > GED_MAX_FILE_BYTES) throw new ApiError('invalid size', 400);
-    const checksum = await sha256(input.file);
-    const prepared = await this.api.post<{ data?: { uploadId: string } } | { uploadId: string }>(`customer-portal/ged/documents/${input.documentUUID}/versions/uploads`, {
-      versionUUID: input.versionUUID, filename: input.file.name, mime: input.file.type || 'application/octet-stream', size: input.file.size, checksum, revision: input.revision,
-    });
-    const uploadId = unwrapUpload(prepared).uploadId;
-    const plan = buildGedUploadPlan(input.file.size);
-    try {
-      for (const part of plan.parts) {
-        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-        let lastError: unknown;
-        for (let attempt = 0; attempt < 3; attempt++) {
-          try {
-            await this.api.putBinary(`customer-portal/ged/documents/${input.documentUUID}/versions/${input.versionUUID}/parts/${part.number}`, input.file.slice(part.start, part.end));
-            lastError = undefined; break;
-          } catch (error) { lastError = error; if (attempt === 2) throw error; }
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16) : '';
+}
+
+/**
+ * Uploads one file as a new version of a document with the chunked protocol: prepare, parts in order,
+ * complete. A part is retried up to MAX_PART_RETRIES times; a failure or an abort cancels the upload.
+ * Returns the version UUID.
+ */
+export async function uploadVersion(client: UploadClient, target: UploadTarget, options: UploadOptions = {}): Promise<string> {
+  const { signal, onProgress } = options;
+  const sleep = options.sleep ?? wait;
+  const { documentUUID, revision, file } = target;
+  const base = `customer-portal/ged/documents/${encodeURIComponent(documentUUID)}/versions`;
+  const versionUUID = (options.newUUID ?? (() => crypto.randomUUID()))();
+  const abortIfNeeded = () => { if (signal?.aborted) throw new DOMException('Upload cancelled', 'AbortError'); };
+
+  abortIfNeeded();
+  const checksum = await (options.sha256 ?? sha256Hex)(file);
+  abortIfNeeded();
+  const init = unwrapData<{ partSize?: number }>(await client.post(`${base}/uploads`, {
+    versionUUID, filename: file.name, mime: file.type || 'application/octet-stream', size: file.size, checksum, revision,
+    extension: extensionOf(file.name),
+  }, signal));
+  const url = `${base}/${encodeURIComponent(versionUUID)}`;
+  try {
+    let sent = 0;
+    onProgress?.(0, file.size);
+    for (const part of planParts(file.size, init.partSize || PART_SIZE)) {
+      for (let attempt = 0; ; attempt++) {
+        abortIfNeeded();
+        try {
+          await client.putBinary(`${url}/parts/${part.number}`, file.slice(part.start, part.end), signal);
+          break;
+        } catch (error) {
+          if (isAbort(error) || attempt >= MAX_PART_RETRIES || !isRetryable(error)) throw error;
+          await sleep(300 * 2 ** attempt);
         }
-        if (lastError) throw lastError;
-        input.onProgress?.(part.number / plan.partCount);
       }
-      await this.api.post(`customer-portal/ged/documents/${input.documentUUID}/versions/${input.versionUUID}/complete`, { checksum });
-    } catch (error) {
-      try { await this.api.post(`customer-portal/ged/documents/${input.documentUUID}/versions/${input.versionUUID}/cancel`); } catch { /* best effort */ }
-      throw error;
+      sent = part.end;
+      onProgress?.(sent, file.size);
     }
-    void uploadId;
+    abortIfNeeded();
+    await client.post(`${url}/complete`, { checksum }, signal);
+    return versionUUID;
+  } catch (error) {
+    try { await client.post(`${url}/cancel`); } catch { /* the server also expires unfinished uploads */ }
+    throw error;
   }
 }
 
-function unwrapUpload(value: { data?: { uploadId: string }; uploadId?: string }): { uploadId: string } {
-  return value.data ?? { uploadId: value.uploadId ?? '' };
-}
-
-export async function sha256(file: Blob): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+function unwrapData<T>(response: unknown): T {
+  const body = response as { data?: T } | null;
+  return (body && typeof body === 'object' && 'data' in body && body.data !== undefined ? body.data : response) as T;
 }

@@ -40,8 +40,8 @@ export class ApiService {
     return this.request<Blob>('GET', endpoint, undefined, true);
   }
 
-  async post<T>(endpoint: string, body?: unknown): Promise<T> {
-    return this.request<T>('POST', endpoint, body);
+  async post<T>(endpoint: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+    return this.request<T>('POST', endpoint, body, false, undefined, signal);
   }
 
   async postBlob(endpoint: string, body?: unknown): Promise<Blob> {
@@ -58,8 +58,13 @@ export class ApiService {
   }
 
   /** Sends one raw multipart-upload part without JSON encoding. */
-  async putBinary<T>(endpoint: string, body: Blob, contentType = 'application/octet-stream'): Promise<T> {
-    return this.request<T>('PUT', endpoint, body, false, contentType);
+  async putBinary<T>(
+    endpoint: string,
+    body: Blob,
+    signal?: AbortSignal,
+    contentType = 'application/octet-stream',
+  ): Promise<T> {
+    return this.request<T>('PUT', endpoint, body, false, contentType, signal);
   }
 
   async delete<T>(endpoint: string): Promise<T> {
@@ -72,6 +77,7 @@ export class ApiService {
     body?: unknown,
     binary = false,
     contentType?: string,
+    signal?: AbortSignal,
   ): Promise<T> {
     const token = localStorage.getItem('mnscloud_customer_portal_jwt');
     const response = await fetch(`${this.runtime.apiBaseUrl}/${endpoint.replace(/^\/+/, '')}`, {
@@ -82,6 +88,7 @@ export class ApiService {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: body === undefined ? undefined : body instanceof FormData || body instanceof Blob ? body : JSON.stringify(body),
+      signal,
     });
 
     if (response.ok && binary) return (await response.blob()) as T;
