@@ -14,6 +14,7 @@ import {
   type CustomerPortalIspNotice,
   type CustomerPortalIspPlan,
   type CustomerPortalIspSubscription,
+  type CustomerPortalIspSubscriptionDetail,
   type CustomerPortalIspSubscriptionStatus,
   type CustomerPortalIspSuspensionResult,
   type CustomerPortalIspTrustUnlockResult,
@@ -21,6 +22,7 @@ import {
   addLocalDays,
   buildSuspensionRequestBody,
   canRequestSuspension,
+  equipmentStateKey,
   formatLocalDateInput,
   isSuspensionStartDateValid,
   mapIspPortalErrorKey,
@@ -151,10 +153,13 @@ import {
             @if (sub.pendingPlanName) {
               <div class="pending-plan-banner">
                 <mat-icon>schedule</mat-icon>
-                <span
-                  >{{ 'internet.pendingPlanChange' | transloco }}:
-                  <strong>{{ sub.pendingPlanName }}</strong></span
-                >
+                <span>
+                  {{ 'internet.pendingPlanChange' | transloco }}:
+                  <strong>{{ sub.pendingPlanName }}</strong>
+                  @if (sub.pendingPlanDate) {
+                    · {{ formatDate(sub.pendingPlanDate) }}
+                  }
+                </span>
               </div>
             }
 
@@ -190,12 +195,23 @@ import {
                 <mat-icon>devices</mat-icon>
                 <div class="comodato-info">
                   <strong>{{ 'internet.equipmentComodato' | transloco }}:</strong>
-                  @for (eq of sub.equipments; track eq.serialNumber) {
-                    <span
-                      >{{ eq.serialNumber }}
-                      {{ eq.macAddress ? '(' + eq.macAddress + ')' : '' }}</span
-                    >
-                  }
+                  <ul class="comodato-list">
+                    @for (eq of sub.equipments; track eq.serialNumber) {
+                      <li class="comodato-item">
+                        @if (eq.productName) {
+                          <strong class="comodato-product">{{ eq.productName }}</strong>
+                        }
+                        <span>{{ 'internet.equipmentSerial' | transloco }}: {{ eq.serialNumber }}</span>
+                        @if (eq.macAddress) {
+                          <span>{{ 'internet.equipmentMac' | transloco }}: {{ eq.macAddress }}</span>
+                        }
+                        @if (eq.gponSn) {
+                          <span>{{ 'internet.equipmentGponSn' | transloco }}: {{ eq.gponSn }}</span>
+                        }
+                        <span class="badge">{{ equipmentState(eq.state) | transloco }}</span>
+                      </li>
+                    }
+                  </ul>
                 </div>
               </div>
             }
@@ -321,6 +337,11 @@ import {
                 </button>
               }
 
+              <button matButton="outlined" type="button" (click)="openDetails(sub)">
+                <mat-icon>info</mat-icon>
+                {{ 'internet.detailsAction' | transloco }}
+              </button>
+
               <a matButton="outlined" routerLink="/financial">
                 <mat-icon>receipt_long</mat-icon>
                 {{ 'internet.financialLink' | transloco }}
@@ -374,7 +395,7 @@ import {
             <p>{{ 'internet.changePlanPrompt' | transloco }}</p>
             @if (loadingPlans()) {
               <div class="field-block">
-                <span class="field-label">Carregando planos...</span>
+                <span class="field-label">{{ 'internet.loadingPlans' | transloco }}</span>
               </div>
             } @else if (eligiblePlans().length === 0) {
               <div class="field-block no-plans">
@@ -413,7 +434,7 @@ import {
                 (click)="closeDialogs()"
                 [disabled]="changingPlan()"
               >
-                Cancelar
+                {{ 'internet.dialogCancel' | transloco }}
               </button>
               <button
                 matButton="filled"
@@ -453,7 +474,7 @@ import {
                 (click)="closeDialogs()"
                 [disabled]="cancelling()"
               >
-                Voltar
+                {{ 'internet.dialogBack' | transloco }}
               </button>
               <button
                 matButton="filled"
@@ -583,6 +604,83 @@ import {
           </div>
         </div>
       }
+
+      <!-- Subscription Details Modal -->
+      @if (detailTarget()) {
+        <div class="modal-backdrop">
+          <div class="modal card detail-modal" role="dialog" aria-modal="true">
+            <h3>{{ 'internet.detailDialogTitle' | transloco }}</h3>
+            @if (loadingDetail()) {
+              <p role="status">{{ 'internet.detailLoading' | transloco }}</p>
+            } @else if (detailError()) {
+              <p class="form-error" role="alert">{{ 'internet.detailError' | transloco }}</p>
+            } @else if (detailItem(); as detail) {
+              <div class="detail-list">
+                <div class="detail-item">
+                  <span class="label">{{ 'internet.detailContract' | transloco }}</span>
+                  <span class="value">{{ detail.contractID ?? '—' }}</span>
+                </div>
+                <div class="detail-item">
+                  <span class="label">{{ 'internet.detailPlan' | transloco }}</span>
+                  <span class="value">{{ detail.planName }}</span>
+                </div>
+                <div class="detail-item">
+                  <span class="label">{{ 'internet.detailSpeeds' | transloco }}</span>
+                  <span class="value">
+                    {{ speed(detail.downloadKbps) }} / {{ speed(detail.uploadKbps) }}
+                  </span>
+                </div>
+                <div class="detail-item">
+                  <span class="label">{{ 'internet.detailTechnology' | transloco }}</span>
+                  <span class="value">{{ detail.technology || '—' }}</span>
+                </div>
+                <div class="detail-item">
+                  <span class="label">{{ 'internet.detailActivationDate' | transloco }}</span>
+                  <span class="value">{{ formatDate(detail.activationDate) }}</span>
+                </div>
+                <div class="detail-item">
+                  <span class="label">{{ 'internet.username' | transloco }}</span>
+                  <span class="value">{{ detail.accessUsername ?? '—' }}</span>
+                </div>
+                <div class="detail-item detail-full">
+                  <span class="label">{{ 'internet.address' | transloco }}</span>
+                  <span class="value">{{ formatFullAddress(detail) }}</span>
+                </div>
+              </div>
+
+              <div class="detail-equipments">
+                <strong>{{ 'internet.equipmentComodato' | transloco }}</strong>
+                @if (detail.equipments && detail.equipments.length > 0) {
+                  <ul class="comodato-list">
+                    @for (eq of detail.equipments; track eq.serialNumber) {
+                      <li class="comodato-item">
+                        @if (eq.productName) {
+                          <strong class="comodato-product">{{ eq.productName }}</strong>
+                        }
+                        <span>{{ 'internet.equipmentSerial' | transloco }}: {{ eq.serialNumber }}</span>
+                        @if (eq.macAddress) {
+                          <span>{{ 'internet.equipmentMac' | transloco }}: {{ eq.macAddress }}</span>
+                        }
+                        @if (eq.gponSn) {
+                          <span>{{ 'internet.equipmentGponSn' | transloco }}: {{ eq.gponSn }}</span>
+                        }
+                        <span class="badge">{{ equipmentState(eq.state) | transloco }}</span>
+                      </li>
+                    }
+                  </ul>
+                } @else {
+                  <p class="notices-empty">{{ 'internet.detailNoEquipment' | transloco }}</p>
+                }
+              </div>
+            }
+            <div class="modal-actions">
+              <button matButton="outlined" type="button" (click)="closeDialogs()">
+                {{ 'internet.dialogClose' | transloco }}
+              </button>
+            </div>
+          </div>
+        </div>
+      }
     </section>
   `,
   styles: `
@@ -677,17 +775,53 @@ import {
     }
     .comodato-panel {
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       gap: 10px;
-      padding: 8px 12px;
+      padding: 10px 12px;
       border-radius: 6px;
       background: var(--mat-sys-surface-container-low);
       font-size: 13px;
     }
     .comodato-info {
+      display: grid;
+      gap: 6px;
+      flex: 1 1 auto;
+    }
+    .comodato-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 6px;
+    }
+    .comodato-item {
       display: flex;
+      align-items: center;
       gap: 8px;
       flex-wrap: wrap;
+    }
+    .comodato-product {
+      font-weight: 600;
+    }
+    .detail-modal {
+      max-width: 560px;
+      max-height: 90vh;
+      overflow-y: auto;
+    }
+    .detail-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+      margin: 12px 0 16px 0;
+    }
+    .detail-full {
+      grid-column: 1 / -1;
+    }
+    .detail-equipments {
+      display: grid;
+      gap: 8px;
+      padding-top: 12px;
+      border-top: 1px solid var(--mat-sys-outline-variant);
     }
     .status-panel {
       display: flex;
@@ -969,10 +1103,16 @@ export class InternetPageComponent {
   readonly cancelResult = signal<CustomerPortalIspCancelResult | null>(null);
   readonly cancelling = signal(false);
 
+  readonly detailTarget = signal<CustomerPortalIspSubscription | null>(null);
+  readonly detailItem = signal<CustomerPortalIspSubscriptionDetail | null>(null);
+  readonly loadingDetail = signal(false);
+  readonly detailError = signal(false);
+
   readonly speed = speedLabel;
   readonly traffic = trafficLabel;
   readonly canSuspend = canRequestSuspension;
   readonly suspensionState = suspensionStateKey;
+  readonly equipmentState = equipmentStateKey;
   readonly noticeKind = noticeKindKey;
 
   constructor() {
@@ -1038,7 +1178,7 @@ export class InternetPageComponent {
     try {
       await this.api.post<ApiEnvelope<{ result: CustomerPortalIspTrustUnlockResult }>>(
         `customer-portal/isp/subscriptions/${sub.subscriptionUUID}/trust-unlock`,
-        { reason: 'Customer portal trust unlock request' },
+        { reason: this.i18n.t('internet.trustUnlockReason') },
       );
       await this.load();
       this.unlockSuccess.set(true);
@@ -1196,7 +1336,9 @@ export class InternetPageComponent {
       });
       const pendingName = response.data?.item?.pendingPlanName;
       if (pendingName) {
-        this.changePlanSuccess.set(`Alteração para ${pendingName} solicitada com sucesso!`);
+        this.changePlanSuccess.set(
+          this.i18n.t('internet.changePlanSuccessWithPlan', { planName: pendingName }),
+        );
         this.subscriptions.update((list) =>
           list.map((item) =>
             item.subscriptionUUID === sub.subscriptionUUID
@@ -1210,7 +1352,7 @@ export class InternetPageComponent {
           ),
         );
       } else {
-        this.changePlanSuccess.set('Alteração solicitada com sucesso!');
+        this.changePlanSuccess.set(this.i18n.t('internet.changePlanSuccess'));
       }
       this.closeDialogs();
       await this.load();
@@ -1233,7 +1375,7 @@ export class InternetPageComponent {
     try {
       const response = await this.api.post<ApiEnvelope<{ item: CustomerPortalIspCancelResult }>>(
         `customer-portal/isp/subscriptions/${sub.subscriptionUUID}/cancel`,
-        { reason: this.cancelReason() || 'Cancelamento solicitado pelo portal' },
+        { reason: this.cancelReason() || this.i18n.t('internet.cancelReasonDefault') },
       );
       if (response.data?.item) {
         this.cancelResult.set(response.data.item);
@@ -1247,11 +1389,54 @@ export class InternetPageComponent {
     }
   }
 
+  async openDetails(sub: CustomerPortalIspSubscription): Promise<void> {
+    this.closeDialogs();
+    this.detailTarget.set(sub);
+    this.detailItem.set(null);
+    this.detailError.set(false);
+    this.loadingDetail.set(true);
+    try {
+      const response = await this.api.get<
+        ApiEnvelope<{ item: CustomerPortalIspSubscriptionDetail }>
+      >(`customer-portal/isp/subscriptions/${sub.subscriptionUUID}`);
+      if (response.data?.item) {
+        this.detailItem.set(response.data.item);
+      } else {
+        this.detailError.set(true);
+      }
+    } catch {
+      this.detailError.set(true);
+    } finally {
+      this.loadingDetail.set(false);
+    }
+  }
+
+  formatFullAddress(detail: CustomerPortalIspSubscriptionDetail): string {
+    const addr = detail.installationAddress;
+    const street = detail.addressStreet ?? addr?.street ?? null;
+    const number = detail.addressNumber ?? addr?.number ?? null;
+    const complement = detail.addressComplement ?? addr?.complement ?? null;
+    const district = detail.addressDistrict ?? addr?.district ?? null;
+    const city = detail.addressCity ?? addr?.city ?? null;
+    const state = detail.addressState ?? addr?.state ?? null;
+    const zip = detail.addressZip ?? addr?.zip ?? null;
+
+    const line1 = [street, number, complement].filter(Boolean).join(', ');
+    const cityState = [city, state].filter(Boolean).join(' - ');
+    const line2 = [district, cityState, zip].filter(Boolean).join(', ');
+    const full = [line1, line2].filter(Boolean).join(' — ');
+    return full || '—';
+  }
+
   closeDialogs(): void {
     this.changePlanSub.set(null);
     this.cancelSub.set(null);
     this.suspendSub.set(null);
     this.endSuspensionTarget.set(null);
+    this.detailTarget.set(null);
+    this.detailItem.set(null);
+    this.detailError.set(false);
+    this.loadingDetail.set(false);
     this.actionErrorKey.set(null);
   }
 }

@@ -7,10 +7,12 @@ import { ApiError, ApiService } from '../../services/api.service';
 import { InternetPageComponent } from './internet-page.component';
 import {
   type CustomerPortalIspSubscription,
+  type CustomerPortalIspSubscriptionDetail,
   type CustomerPortalIspSubscriptionStatus,
   addLocalDays,
   buildSuspensionRequestBody,
   canRequestSuspension,
+  equipmentStateKey,
   formatLocalDateInput,
   isSuspensionStartDateValid,
   mapIspPortalErrorKey,
@@ -132,6 +134,14 @@ describe('internet model', () => {
     expect(noticeKindKey('hold_released')).toBe('internet.noticeKind.hold_released');
     expect(noticeKindKey('suspension_requested')).toBe('internet.noticeKind.suspension_requested');
     expect(noticeKindKey('something_else')).toBe('internet.noticeKind.unknown');
+  });
+
+  it('maps equipment states to i18n keys', () => {
+    expect(equipmentStateKey('reserved')).toBe('internet.equipmentState.reserved');
+    expect(equipmentStateKey('allocated')).toBe('internet.equipmentState.allocated');
+    expect(equipmentStateKey('installed')).toBe('internet.equipmentState.installed');
+    expect(equipmentStateKey('other')).toBe('internet.equipmentState.unknown');
+    expect(equipmentStateKey(null)).toBe('internet.equipmentState.unknown');
   });
 
   it('builds suspension request payload with local midnight converted to ISO UTC and validates start date bounds', () => {
@@ -429,7 +439,7 @@ describe('InternetPageComponent', () => {
     // 4. Confirm screen renders pending plan
     const updatedSub = component.subscriptions().find((s) => s.subscriptionUUID === subUUID);
     expect(updatedSub?.pendingPlanName).toBe('Fibra 1 Giga Gamer');
-    expect(component.changePlanSuccess()).toContain('Fibra 1 Giga Gamer');
+    expect(component.changePlanSuccess()).toBe('internet.changePlanSuccessWithPlan');
 
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
@@ -753,5 +763,116 @@ describe('InternetPageComponent', () => {
     fixture.detectChanges();
     expect(component.actionErrorKey()).toBe('internet.errors.subscriptionNotFound');
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('Subscription not found.');
+  });
+
+  it('renders pending plan with formatted date and comodato equipment from fresh list load', async () => {
+    const listSub: CustomerPortalIspSubscription = {
+      ...SUBSCRIPTION,
+      pendingPlanUUID: 'plan-2',
+      pendingPlanName: 'Fibra 1 Giga',
+      pendingPlanDate: '2026-12-20',
+      equipments: [
+        {
+          serialNumber: 'SN-ONT-001',
+          macAddress: 'AA:BB:CC:DD:EE:FF',
+          gponSn: 'GPON12345678',
+          state: 'installed',
+          productName: 'ONT Wi-Fi 6 AX3000',
+        },
+      ],
+    };
+
+    apiGet.mockImplementation((path: string) => {
+      if (path.includes('/status')) {
+        return Promise.resolve({ data: { status: STATUS } });
+      }
+      if (path.includes('/notices')) {
+        return Promise.resolve({ data: { items: [] } });
+      }
+      return Promise.resolve({ data: { items: [listSub] } });
+    });
+
+    const fixture = TestBed.createComponent(InternetPageComponent);
+    const component = fixture.componentInstance;
+    await component.load();
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    const text = compiled.textContent ?? '';
+    expect(text).toContain('Fibra 1 Giga');
+    expect(text).toContain(component.formatDate('2026-12-20'));
+    expect(text).toContain('ONT Wi-Fi 6 AX3000');
+    expect(text).toContain('SN-ONT-001');
+    expect(text).toContain('AA:BB:CC:DD:EE:FF');
+    expect(text).toContain('GPON12345678');
+    expect(text).toContain(en['internet.equipmentState.installed']);
+  });
+
+  it('opens subscription details dialog, calls GET detail endpoint, and handles errors', async () => {
+    const detailSub: CustomerPortalIspSubscriptionDetail = {
+      ...SUBSCRIPTION,
+      addressComplement: 'Apto 402',
+      contractID: 9876,
+      installationAddress: {
+        street: 'Rua Principal',
+        number: '100',
+        complement: 'Apto 402',
+        district: 'Centro',
+        city: 'São Paulo',
+        state: 'SP',
+        zip: '01001-000',
+        municipalityCode: '3550308',
+      },
+      equipments: [
+        {
+          serialNumber: 'SN-DET-01',
+          macAddress: '11:22:33:44:55:66',
+          gponSn: null,
+          state: 'allocated',
+          productName: 'Roteador Mesh',
+        },
+      ],
+    };
+
+    apiGet.mockImplementation((path: string) => {
+      if (path === 'customer-portal/isp/subscriptions/sub-1') {
+        return Promise.resolve({ data: { item: detailSub } });
+      }
+      if (path.includes('/status')) {
+        return Promise.resolve({ data: { status: STATUS } });
+      }
+      if (path.includes('/notices')) {
+        return Promise.resolve({ data: { items: [] } });
+      }
+      return Promise.resolve({ data: { items: [SUBSCRIPTION] } });
+    });
+
+    const fixture = TestBed.createComponent(InternetPageComponent);
+    const component = fixture.componentInstance;
+    await component.load();
+    fixture.detectChanges();
+
+    await component.openDetails(SUBSCRIPTION);
+    fixture.detectChanges();
+
+    expect(apiGet).toHaveBeenCalledWith('customer-portal/isp/subscriptions/sub-1');
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain(en['internet.detailDialogTitle']);
+    expect(text).toContain('9876');
+    expect(text).toContain('Apto 402');
+    expect(text).toContain('Fibra 500M');
+    expect(text).toContain('500 Mbps / 250 Mbps');
+    expect(text).toContain('FTTH');
+    expect(text).toContain('user101');
+    expect(text).toContain('Roteador Mesh');
+    expect(text).toContain('SN-DET-01');
+    expect(text).toContain(en['internet.equipmentState.allocated']);
+
+    // Error state on failed detail fetch
+    apiGet.mockRejectedValueOnce(new ApiError('Not found', 404));
+    await component.openDetails(SUBSCRIPTION);
+    fixture.detectChanges();
+    expect(component.detailError()).toBe(true);
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain(en['internet.detailError']);
   });
 });
