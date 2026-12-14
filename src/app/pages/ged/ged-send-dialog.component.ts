@@ -40,6 +40,7 @@ type Item = {
             <mat-select name="type" [(ngModel)]="typeUUID" [disabled]="busy()" required>
               @for (t of data.types; track t.RegDocumentTypeRdtUUID) { <mat-option [value]="t.RegDocumentTypeRdtUUID">{{ t.RdtName }}</mat-option> }
             </mat-select></mat-form-field>
+          @if (selectedTypeRequiresReview()) { <p class="review-hint" role="status">{{ 'ged.review.requiresApproval' | transloco }}</p> }
         }
         <div class="file">
           <label for="ged-send-files">{{ (version ? 'ged.upload.file' : 'ged.manage.send.files') | transloco }}</label>
@@ -94,6 +95,7 @@ export class GedSendDialogComponent {
     && (this.version || (!!this.folderUUID && !!this.typeUUID)));
 
   size = formatBytes;
+  selectedTypeRequiresReview() { return !!this.data.types.find((type) => type.RegDocumentTypeRdtUUID === this.typeUUID && (type.RdtRequireReview === true || Number(type.RdtRequireReview) === 1)); }
 
   pick(event: Event) {
     const input = event.target as HTMLInputElement;

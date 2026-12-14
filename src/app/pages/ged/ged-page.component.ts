@@ -6,6 +6,7 @@ import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatIconModule } from '@angular/material/icon';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
+import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSelectModule } from '@angular/material/select';
 import { MatDialog } from '@angular/material/dialog';
 import { TranslocoPipe } from '@jsverse/transloco';
@@ -15,8 +16,9 @@ import { GedViewerComponent } from './ged-viewer.component';
 import { GedUploadSectionComponent } from './ged-upload-section.component';
 import { GedSignatureSectionComponent } from './ged-signature-section.component';
 import { GedSelfManagedComponent } from './ged-self-managed.component';
+import { GedAccessPanelComponent } from './ged-access-panel.component';
 import { GedManageService } from './ged-manage.service';
-import { GedAccount, ManagedDocument, ZIP_MAX_DOCUMENTS, gedErrorKey, isCustomerMode, isOn, selectAll, toggleSelection } from './ged-manage';
+import { GedAccount, ManagedDocument, ZIP_MAX_DOCUMENTS, downloadName, gedErrorKey, reviewChip, isCustomerMode, isOn, selectAll, toggleSelection } from './ged-manage';
 
 type PublishedDocument = {
   RdcUUID: string; RdcTitle: string; GacName: string; GdsName: string; RdvUUID: string | null;
@@ -24,6 +26,7 @@ type PublishedDocument = {
   GedAccountGacUUID?: string; GedDossierGdsUUID?: string; RegDocumentTypeRdtUUID?: string | null; RdtName?: string | null; RdvPageCount?: number;
   RdcRevision?: number; RdcNotes?: string | null; OperationMode?: string; CanManage?: number | boolean; CanDelete?: number | boolean;
   signature?: { state: 'sent' | 'completed'; level: 'simple' | 'qualified'; verificationCode: string; completedAt: string | null } | null;
+  RdcReviewState?: string | null; RdcReviewNotes?: string | null;
 };
 type Facets = {
   accounts: { GedAccountGacUUID: string; GacName: string }[];
@@ -42,18 +45,12 @@ export function buildQuery(filters: GedFilters, offset: number, limit = 20): URL
   return query;
 }
 
-const EXTENSIONS: Record<string, string> = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg' };
-
-/** Safe download name from the document title and the served content type. */
-export function downloadName(title: string, type: string): string {
-  const base = (title || '').normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'document';
-  return `${base}.${EXTENSIONS[type] ?? 'bin'}`;
-}
+export { downloadName };
 type DocumentPage = { items: PublishedDocument[]; total: number; limit: number; offset: number };
 
 @Component({
   selector: 'mcp-ged-page',
-  imports: [DatePipe, FormsModule, MatButtonModule, MatCheckboxModule, MatIconModule, MatFormFieldModule, MatInputModule, MatSelectModule, TranslocoPipe, GedUploadSectionComponent, GedSignatureSectionComponent, GedSelfManagedComponent],
+  imports: [DatePipe, FormsModule, MatButtonModule, MatCheckboxModule, MatIconModule, MatFormFieldModule, MatInputModule, MatSelectModule, MatTooltipModule, TranslocoPipe, GedUploadSectionComponent, GedSignatureSectionComponent, GedSelfManagedComponent, GedAccessPanelComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="page">
@@ -68,6 +65,7 @@ type DocumentPage = { items: PublishedDocument[]; total: number; limit: number; 
       @if (customerAccount(); as account) {
         <mcp-ged-self-managed [account]="account" [dossierUUID]="dossierUUID()" [selection]="selected()" [(trash)]="trash"
           (dossierChange)="setFilter('dossierUUID', $event)" (changed)="afterChange()" />
+        <mcp-ged-access-panel [account]="account" (changed)="afterChange()" />
       } @else { <mcp-ged-upload-section /> }
       <form class="search" (ngSubmit)="load(0)">
         <mat-form-field><mat-label>{{ 'ged.search' | transloco }}</mat-label><input matInput name="search" [(ngModel)]="search" maxlength="200" /></mat-form-field>
@@ -117,6 +115,10 @@ type DocumentPage = { items: PublishedDocument[]; total: number; limit: number; 
             }
             <div><h2>{{ document.RdcTitle }}</h2><p>{{ document.GacName }} · {{ document.GdsName }}</p>
             @if (document.RdtName) { <p class="meta">{{ 'ged.type' | transloco }}: {{ document.RdtName }}</p> }
+            @if (chip(document); as state) {
+              <p class="meta"><span class="chip" [class.rejected]="state === 'rejected'" [matTooltip]="document.RdcReviewNotes ?? ''" [matTooltipDisabled]="!document.RdcReviewNotes" tabindex="0">
+                <mat-icon inline>{{ state === 'rejected' ? 'cancel' : 'pending_actions' }}</mat-icon>{{ ('ged.review.status.' + state) | transloco }}</span></p>
+            }
             @if (document.RdcIssueDate) { <p class="meta">{{ 'ged.issued' | transloco }}: {{ document.RdcIssueDate | date: 'shortDate' : 'UTC' }}</p> }
             @if (document.RdcExpiryDate) { <p class="meta">{{ 'ged.expires' | transloco }}: {{ document.RdcExpiryDate | date: 'shortDate' : 'UTC' }}</p> }
             @if (document.signature; as signature) {
@@ -157,6 +159,8 @@ type DocumentPage = { items: PublishedDocument[]; total: number; limit: number; 
     .documents { display: grid; gap: 16px; }
     .document { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 20px; }
     .account { max-width: 360px; }
+    .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border-radius: 12px; background: var(--mat-sys-tertiary-container, #ffd8e4); }
+    .chip.rejected { background: var(--mat-sys-error-container, #f9dedc); }
     .document > div { min-width: 0; flex: 1 1 220px; overflow-wrap: anywhere; }
     h2 { font-size: 1.1rem; margin: 0; } .meta { margin: 4px 0 0; opacity: .8; } .pagination { justify-content: flex-end; margin-top: 16px; }
   `],
@@ -240,6 +244,8 @@ export class GedPageComponent {
     } catch { this.downloadError.set(true); }
     finally { this.downloading.set(null); }
   }
+
+  chip(document: PublishedDocument) { return reviewChip(document.RdcReviewState); }
 
   canManage(document: PublishedDocument): boolean {
     const account = this.customerAccount();

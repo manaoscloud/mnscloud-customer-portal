@@ -8,29 +8,51 @@ export const ZIP_MAX_DOCUMENTS = 50;
 export type GedAccount = {
   AccountUUID: string; Name: string; OperationMode: string; StorageLimitBytes: number | null; StorageUsedBytes: number;
   ServiceAvailable: number | boolean; CanManageDossiers: number | boolean; CanManageDocuments: number | boolean; CanDelete: number | boolean;
+  CanManageUsers?: number | boolean; CanReview?: number | boolean;
 };
 export type GedDossier = {
   DossierUUID: string; Name: string; Description?: string | null; Location?: string | null; Status: number; Revision: number;
   IsInbox: number | boolean; DocumentCount: number;
+  /** Per-folder permissions of the caller; absent (older API) means allowed, the server still decides. */
+  CanWrite?: number | boolean; CanDelete?: number | boolean; CanReview?: number | boolean;
 };
 export type GedTrashItem = { DocumentUUID: string; Title: string; Revision: number; DossierUUID: string; DossierName: string; DeletedAt: string };
 export type GedCreatedDocument = { DocumentUUID: string; Revision: number; Title: string; ReviewState?: string | null };
-export type DocumentType = { RegDocumentTypeRdtUUID: string; RdtName: string };
+export type DocumentType = { RegDocumentTypeRdtUUID: string; RdtName: string; RdtRequireReview?: number | boolean };
 
 /** The document fields the self-management actions need (a row of the document list). */
 export type ManagedDocument = {
   RdcUUID: string; RdcTitle: string; RdcRevision?: number; GedDossierGdsUUID?: string; RegDocumentTypeRdtUUID?: string | null;
   RdcIssueDate?: string | null; RdcExpiryDate?: string | null; RdcNotes?: string | null;
-  OperationMode?: string; CanManage?: number | boolean; CanDelete?: number | boolean;
+  OperationMode?: string; CanManage?: number | boolean; CanDelete?: number | boolean; CanReview?: number | boolean;
 };
 
+export type GedPortalUser = { PortalUserUUID: string; Name: string; Email: string; Role: string; Status: number | boolean };
+export type GedPortalGrant = {
+  GrantUUID?: string; DossierUUID: string; DossierName: string; PortalUserUUID: string; PortalUserName: string;
+  CanRead: number | boolean; CanWrite: number | boolean; CanDelete: number | boolean; CanReview: number | boolean; Revision?: number;
+};
+export type GedReviewItem = {
+  DocumentUUID: string; Title: string; DossierUUID: string; DossierName: string; TypeName: string; UploaderName: string;
+  Revision: number; LatestVersionUUID: string | null; DateUpdated: string;
+};
+export type ReviewState = 'not-required' | 'pending' | 'approved' | 'rejected';
+
 export const isOn = (value: unknown): boolean => value === true || Number(value) === 1;
+
+/** A per-folder flag: an absent value (older API) allows the action, the server still decides. */
+export const folderFlag = (value: unknown): boolean => value === undefined || value === null || isOn(value);
 
 export const isCustomerMode = (account: GedAccount | null | undefined): boolean => account?.OperationMode === 'customer';
 
 /** Folders documents can be sent or moved to: active ones only. */
 export function activeFolders(dossiers: GedDossier[]): GedDossier[] {
   return dossiers.filter((d) => Number(d.Status) === 1);
+}
+
+/** Folders the caller can write to: where documents are sent or moved. */
+export function writableFolders(dossiers: GedDossier[]): GedDossier[] {
+  return activeFolders(dossiers).filter((d) => folderFlag(d.CanWrite));
 }
 
 /** The inbox folder of the portal cannot be archived or deleted. */
@@ -92,6 +114,9 @@ export function gedErrorKey(error: unknown, context: ErrorContext = {}): { key: 
     case 'GED_DOCUMENT_RETAINED': return { key: 'ged.manage.error.retained' };
     case 'DOCUMENT_MULTIPART_UNSUPPORTED': return { key: 'ged.manage.error.unsupported' };
     case 'GED_ZIP_TOO_LARGE': return { key: 'ged.manage.error.zipTooLarge' };
+    case 'GED_GRANT_NOT_APPLICABLE': return { key: 'ged.access.error.notApplicable' };
+    case 'GED_REVIEW_OWN_DOCUMENT': return { key: 'ged.review.error.own' };
+    case 'GED_REVIEW_STATE_CONFLICT': return { key: 'ged.review.error.state' };
   }
   switch (error.status) {
     case 409: return { key: 'ged.manage.error.conflict' };
@@ -115,4 +140,17 @@ export function formatBytes(bytes: number): string {
 export function storagePercent(account: Pick<GedAccount, 'StorageLimitBytes' | 'StorageUsedBytes'>): number {
   const limit = Number(account.StorageLimitBytes) || 0;
   return limit > 0 ? Math.min(100, Math.round((Number(account.StorageUsedBytes) / limit) * 100)) : 0;
+}
+
+const EXTENSIONS: Record<string, string> = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg' };
+
+/** Safe download name from the document title and the served content type. */
+export function downloadName(title: string, type: string): string {
+  const base = (title || '').normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'document';
+  return `${base}.${EXTENSIONS[type] ?? 'bin'}`;
+}
+
+/** Review state a document row shows a chip for (pending and rejected only), else null. */
+export function reviewChip(state: string | null | undefined): 'pending' | 'rejected' | null {
+  return state === 'pending' || state === 'rejected' ? state : null;
 }
