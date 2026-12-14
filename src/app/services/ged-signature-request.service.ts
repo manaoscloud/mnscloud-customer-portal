@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { ApiService } from './api.service';
 import { unwrap } from '../pages/ged/ged-upload';
-import { SignatureRequest, SignatureSigner } from '../pages/ged/ged-signature-requests';
+import { SignatureRequest, SignatureRequestInput } from '../pages/ged/ged-signature-requests';
 
 @Injectable({ providedIn: 'root' })
 export class GedSignatureRequestService {
@@ -11,9 +11,10 @@ export class GedSignatureRequestService {
     return body?.items ?? [];
   }
   async get(requestUUID: string): Promise<SignatureRequest> {
-    return unwrap<SignatureRequest>(await this.api.get(`customer-portal/ged/signature-requests/${encodeURIComponent(requestUUID)}`));
+    const response = unwrap<{ item: SignatureRequest }>(await this.api.get(`customer-portal/ged/signature-requests/${encodeURIComponent(requestUUID)}`));
+    return response.item;
   }
-  create(documentUUID: string, body: { uuid?: string; signers: SignatureSigner[]; message?: string; dueDate?: string; icp?: boolean }) {
+  create(documentUUID: string, body: SignatureRequestInput) {
     return this.api.post(`customer-portal/ged/documents/${encodeURIComponent(documentUUID)}/signatures`, body);
   }
   cancel(requestUUID: string) { return this.api.post(`customer-portal/ged/signature-requests/${encodeURIComponent(requestUUID)}/cancel`); }

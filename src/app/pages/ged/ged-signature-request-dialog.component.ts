@@ -7,7 +7,7 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { GedSignatureRequestService } from '../../services/ged-signature-request.service';
-import { SignatureSigner, signatureRequestErrorKey } from './ged-signature-requests';
+import { SignatureSignerInput, buildSignatureRequestPayload, signatureRequestErrorKey, validateSigners } from './ged-signature-requests';
 
 export type SignatureRequestDialogData = { documentUUID: string; title: string; providerLabel?: string };
 @Component({
@@ -22,9 +22,10 @@ export type SignatureRequestDialogData = { documentUUID: string; title: string; 
 })
 export class GedSignatureRequestDialogComponent {
   readonly data = inject<SignatureRequestDialogData>(MAT_DIALOG_DATA); private readonly ref = inject<MatDialogRef<GedSignatureRequestDialogComponent, boolean>>(MatDialogRef); private readonly service = inject(GedSignatureRequestService);
-  readonly busy = signal(false); readonly error = signal<string | null>(null); signers: SignatureSigner[] = [{ name: '', email: '' }]; message = ''; dueDate = '';
+  readonly busy = signal(false); readonly error = signal<string | null>(null); signers: SignatureSignerInput[] = [{ name: '', email: '' }]; message = ''; dueDate = '';
+  private readonly uuid = crypto.randomUUID().replaceAll('-', '').toUpperCase();
   constructor() { effect(() => this.ref.disableClose = this.busy()); }
   add() { if (this.signers.length < 10) this.signers = [...this.signers, { name: '', email: '' }]; }
   remove(index: number) { if (this.signers.length > 1) this.signers = this.signers.filter((_, i) => i !== index); }
-  async submit() { const signers = this.signers.map((s) => ({ ...s, name: s.name.trim(), email: s.email.trim() })).filter((s) => s.name || s.email); if (signers.length < 1 || signers.length > 10 || signers.some((s) => !s.name || !/^\S+@\S+\.\S+$/.test(s.email))) { this.error.set('ged.signatureRequests.error.signers'); return; } this.busy.set(true); this.error.set(null); try { await this.service.create(this.data.documentUUID, { signers, message: this.message.trim() || undefined, dueDate: this.dueDate || undefined }); this.ref.close(true); } catch (e) { this.error.set(signatureRequestErrorKey(e)); } finally { this.busy.set(false); } }
+  async submit() { const signers = this.signers.map((s) => ({ ...s, name: s.name.trim(), email: s.email.trim() })).filter((s) => s.name || s.email); if (!validateSigners(signers)) { this.error.set('ged.signatureRequests.error.signers'); return; } this.busy.set(true); this.error.set(null); try { await this.service.create(this.data.documentUUID, buildSignatureRequestPayload(this.uuid, signers, this.message, this.dueDate)); this.ref.close(true); } catch (e) { this.error.set(signatureRequestErrorKey(e)); } finally { this.busy.set(false); } }
 }
