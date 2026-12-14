@@ -3,6 +3,7 @@ import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
+import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { PortalI18nService } from '../../core/i18n/portal-i18n.service';
 import { ApiService } from '../../services/api.service';
@@ -11,6 +12,8 @@ import {
   type CustomerPortalIspActiveSuspension,
   type CustomerPortalIspCancelResult,
   type CustomerPortalIspChangePlanResult,
+  type CustomerPortalIspInvoice,
+  type CustomerPortalIspInvoicePage,
   type CustomerPortalIspNotice,
   type CustomerPortalIspPlan,
   type CustomerPortalIspSubscription,
@@ -24,6 +27,7 @@ import {
   canRequestSuspension,
   equipmentStateKey,
   formatLocalDateInput,
+  invoiceStatusKey,
   isSuspensionStartDateValid,
   mapIspPortalErrorKey,
   normalizeNotice,
@@ -35,6 +39,16 @@ import {
   suspensionStateKey,
   trafficLabel,
 } from './internet.model';
+
+type SubscriptionInvoicesState = {
+  open: boolean;
+  loaded: boolean;
+  loading: boolean;
+  loadingMore: boolean;
+  error: string | null;
+  items: CustomerPortalIspInvoice[];
+  total: number;
+};
 
 @Component({
   selector: 'mcp-internet-page',
@@ -318,6 +332,26 @@ import {
                 </button>
               }
 
+              @if (sub.dunningBlocked === 1 || (sub.overdueInvoices ?? 0) > 0) {
+                <div class="overdue-warning" role="status">
+                  <mat-icon>warning</mat-icon>
+                  <span>
+                    {{
+                      'internet.overdueInvoicesWarning'
+                        | transloco: { count: sub.overdueInvoices ?? 0 }
+                    }}
+                  </span>
+                  <button
+                    matButton="outlined"
+                    type="button"
+                    (click)="openInvoicesSection(sub.subscriptionUUID)"
+                  >
+                    <mat-icon>receipt_long</mat-icon>
+                    {{ 'internet.openInvoicesAction' | transloco }}
+                  </button>
+                </div>
+              }
+
               @if (canSuspend(statuses()[sub.subscriptionUUID])) {
                 <button matButton="outlined" type="button" (click)="openSuspend(sub)">
                   <mat-icon>pause_circle</mat-icon>
@@ -357,6 +391,176 @@ import {
                 {{ 'internet.supportLink' | transloco }}
               </a>
             </div>
+
+            <section class="invoices-section">
+              <button
+                type="button"
+                class="invoices-toggle"
+                (click)="toggleInvoices(sub.subscriptionUUID)"
+                [attr.aria-expanded]="getInvoicesState(sub.subscriptionUUID).open"
+              >
+                <span class="invoices-toggle-title">
+                  <mat-icon>receipt_long</mat-icon>
+                  <span>{{ 'internet.invoicesTitle' | transloco }}</span>
+                  @if ((sub.overdueInvoices ?? 0) > 0) {
+                    <span class="badge danger">{{ sub.overdueInvoices }}</span>
+                  } @else if ((sub.openInvoices ?? 0) > 0) {
+                    <span class="badge warning">{{ sub.openInvoices }}</span>
+                  }
+                </span>
+                <mat-icon>
+                  {{ getInvoicesState(sub.subscriptionUUID).open ? 'expand_less' : 'expand_more' }}
+                </mat-icon>
+              </button>
+
+              @if (getInvoicesState(sub.subscriptionUUID); as invState) {
+                @if (invState.open) {
+                  <div class="invoices-panel">
+                    @if (invState.loading) {
+                      <p class="notices-empty" role="status">
+                        {{ 'internet.invoicesLoading' | transloco }}
+                      </p>
+                    } @else if (invState.error) {
+                      <p class="notices-error" role="alert">{{ invState.error | transloco }}</p>
+                    } @else if (invState.items.length === 0) {
+                      <p class="notices-empty">{{ 'internet.invoicesEmpty' | transloco }}</p>
+                    } @else {
+                      <ul class="invoices-list">
+                        @for (inv of invState.items; track inv.invoiceUUID) {
+                          <li class="invoice-card">
+                            <div class="invoice-header">
+                              <div class="invoice-meta">
+                                <strong>#{{ inv.invoiceID }}</strong>
+                                <span>
+                                  {{ 'internet.invoiceDueDate' | transloco }}:
+                                  {{ formatDate(inv.dueDate) }}
+                                </span>
+                                @if (inv.periodStart || inv.periodEnd) {
+                                  <span>
+                                    {{ 'internet.invoicePeriod' | transloco }}:
+                                    {{ formatDate(inv.periodStart) }} –
+                                    {{ formatDate(inv.periodEnd) }}
+                                  </span>
+                                }
+                              </div>
+                              <div class="invoice-summary">
+                                <strong class="invoice-amount">
+                                  {{ formatCurrency(inv.amount, inv.currency) }}
+                                </strong>
+                                <span class="badge invoice-status" [attr.data-status]="inv.status">
+                                  {{ invoiceStatus(inv.status) | transloco }}
+                                </span>
+                              </div>
+                            </div>
+
+                            @if (inv.payment && isInvoicePayable(inv)) {
+                              @if (inv.payment.pixEncodedImage) {
+                                <div class="pix-qrcode-box">
+                                  <img
+                                    [src]="'data:image/png;base64,' + inv.payment.pixEncodedImage"
+                                    [alt]="'internet.invoicePixQrAlt' | transloco"
+                                    class="pix-qrcode-image"
+                                  />
+                                </div>
+                              }
+
+                              @if (inv.payment.pixCopyPaste) {
+                                <div class="payment-code-row">
+                                  <code class="payment-code">{{ inv.payment.pixCopyPaste }}</code>
+                                  <button
+                                    matButton="tonal"
+                                    type="button"
+                                    (click)="
+                                      copyToClipboard(
+                                        inv.payment.pixCopyPaste,
+                                        'internet.invoicePixLabel'
+                                      )
+                                    "
+                                  >
+                                    <mat-icon>qr_code</mat-icon>
+                                    {{ 'internet.invoiceCopyPix' | transloco }}
+                                  </button>
+                                </div>
+                              }
+
+                              @if (inv.payment.digitableLine) {
+                                <div class="payment-code-row">
+                                  <code class="payment-code">{{ inv.payment.digitableLine }}</code>
+                                  <button
+                                    matButton="outlined"
+                                    type="button"
+                                    (click)="
+                                      copyToClipboard(
+                                        inv.payment.digitableLine,
+                                        'internet.invoiceDigitableLineLabel'
+                                      )
+                                    "
+                                  >
+                                    <mat-icon>content_copy</mat-icon>
+                                    {{ 'internet.invoiceCopyDigitableLine' | transloco }}
+                                  </button>
+                                </div>
+                              }
+
+                              <div class="invoice-actions">
+                                @if (inv.payment.boletoUrl) {
+                                  <a
+                                    matButton="outlined"
+                                    [href]="inv.payment.boletoUrl"
+                                    target="_blank"
+                                    rel="noopener"
+                                  >
+                                    <mat-icon>description</mat-icon>
+                                    {{ 'internet.invoiceOpenBoleto' | transloco }}
+                                  </a>
+                                }
+                                @if (inv.payment.invoiceUrl) {
+                                  <a
+                                    matButton="outlined"
+                                    [href]="inv.payment.invoiceUrl"
+                                    target="_blank"
+                                    rel="noopener"
+                                  >
+                                    <mat-icon>open_in_new</mat-icon>
+                                    {{ 'internet.invoiceOpenInvoice' | transloco }}
+                                  </a>
+                                }
+                                @if (inv.payment.reissueOption === 'available') {
+                                  <button
+                                    matButton="filled"
+                                    type="button"
+                                    [disabled]="reissuingPayment() === inv.payment.paymentUUID"
+                                    (click)="
+                                      reissueInvoice(sub.subscriptionUUID, inv.payment.paymentUUID)
+                                    "
+                                  >
+                                    <mat-icon>event_repeat</mat-icon>
+                                    {{ 'internet.invoiceSecondCopy' | transloco }}
+                                  </button>
+                                }
+                              </div>
+                            }
+                          </li>
+                        }
+                      </ul>
+
+                      @if (invState.items.length < invState.total) {
+                        <div class="invoices-more">
+                          <button
+                            matButton="outlined"
+                            type="button"
+                            [disabled]="invState.loadingMore"
+                            (click)="loadMoreInvoices(sub.subscriptionUUID)"
+                          >
+                            {{ 'internet.invoicesLoadMore' | transloco }}
+                          </button>
+                        </div>
+                      }
+                    }
+                  </div>
+                }
+              }
+            </section>
 
             <section class="notices-section">
               <h3 class="notices-heading">
@@ -1062,15 +1266,150 @@ import {
       color: var(--muted);
       font-size: 12px;
     }
+    .overdue-warning {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: var(--warning-container, #fef3c7);
+      color: var(--warning, #92400e);
+      font-size: 13px;
+      font-weight: 500;
+    }
+    .invoices-section {
+      border-top: 1px solid var(--mat-sys-outline-variant);
+      padding-top: 12px;
+      display: grid;
+      gap: 10px;
+    }
+    .invoices-toggle {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      border-radius: 8px;
+      background: var(--surface-muted, var(--mat-sys-surface-container-low));
+      color: inherit;
+      font: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .invoices-toggle-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .invoices-panel {
+      display: grid;
+      gap: 10px;
+    }
+    .invoices-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 10px;
+    }
+    .invoice-card {
+      display: grid;
+      gap: 10px;
+      padding: 12px;
+      border-radius: 8px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      background: var(--mat-sys-surface-container-low);
+    }
+    .invoice-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .invoice-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+    }
+    .invoice-summary {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .invoice-amount {
+      font-size: 15px;
+      font-weight: 700;
+    }
+    .invoice-status[data-status='open'] {
+      color: #92400e;
+      background: #fef3c7;
+    }
+    .invoice-status[data-status='overdue'] {
+      color: var(--mat-sys-on-error-container);
+      background: var(--mat-sys-error-container);
+    }
+    .invoice-status[data-status='paid'] {
+      color: var(--mat-sys-on-primary-container);
+      background: var(--mat-sys-primary-container);
+    }
+    .pix-qrcode-box {
+      display: flex;
+      justify-content: flex-start;
+    }
+    .pix-qrcode-image {
+      width: 120px;
+      height: 120px;
+      border-radius: 6px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      background: #fff;
+      padding: 4px;
+    }
+    .payment-code-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .payment-code {
+      flex: 1 1 200px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: var(--mat-sys-surface-container);
+    }
+    .invoice-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .invoices-more {
+      display: flex;
+      justify-content: center;
+    }
   `,
 })
 export class InternetPageComponent {
   private readonly api = inject(ApiService);
   private readonly i18n = inject(PortalI18nService);
+  private readonly snackBar = inject(MatSnackBar);
   readonly subscriptions = signal<CustomerPortalIspSubscription[]>([]);
   readonly statuses = signal<Record<string, CustomerPortalIspSubscriptionStatus>>({});
   readonly notices = signal<Record<string, CustomerPortalIspNotice[]>>({});
   readonly noticesError = signal<Record<string, boolean>>({});
+  readonly invoicesState = signal<Record<string, SubscriptionInvoicesState>>({});
+  readonly reissuingPayment = signal<string | null>(null);
   readonly loading = signal(false);
   readonly error = signal(false);
   readonly actionErrorKey = signal<string | null>(null);
@@ -1114,6 +1453,8 @@ export class InternetPageComponent {
   readonly suspensionState = suspensionStateKey;
   readonly equipmentState = equipmentStateKey;
   readonly noticeKind = noticeKindKey;
+  readonly invoiceStatus = invoiceStatusKey;
+  readonly invoicePageLimit = 12;
 
   constructor() {
     void this.load();
@@ -1300,6 +1641,165 @@ export class InternetPageComponent {
     if (!value) return '—';
     const parsed = parsePortalDate(value);
     return parsed ? this.i18n.formatDate(parsed) : value;
+  }
+
+  formatCurrency(value: number, currency?: string | null): string {
+    return this.i18n.formatCurrency(value, currency || 'BRL');
+  }
+
+  isInvoicePayable(invoice: CustomerPortalIspInvoice): boolean {
+    return invoice.status === 'open' || invoice.status === 'overdue';
+  }
+
+  getInvoicesState(uuid: string): SubscriptionInvoicesState {
+    return (
+      this.invoicesState()[uuid] ?? {
+        open: false,
+        loaded: false,
+        loading: false,
+        loadingMore: false,
+        error: null,
+        items: [],
+        total: 0,
+      }
+    );
+  }
+
+  toggleInvoices(uuid: string): void {
+    const current = this.getInvoicesState(uuid);
+    const nextOpen = !current.open;
+    this.invoicesState.update((prev) => ({
+      ...prev,
+      [uuid]: { ...current, open: nextOpen },
+    }));
+    if (nextOpen && !current.loaded && !current.loading) {
+      void this.loadInvoices(uuid, 0, false);
+    }
+  }
+
+  openInvoicesSection(uuid: string): void {
+    const current = this.getInvoicesState(uuid);
+    this.invoicesState.update((prev) => ({
+      ...prev,
+      [uuid]: { ...current, open: true },
+    }));
+    if (!current.loaded && !current.loading) {
+      void this.loadInvoices(uuid, 0, false);
+    }
+  }
+
+  async loadInvoices(uuid: string, offset = 0, append = false): Promise<void> {
+    const current = this.getInvoicesState(uuid);
+    this.invoicesState.update((prev) => ({
+      ...prev,
+      [uuid]: {
+        ...current,
+        open: true,
+        loading: !append,
+        loadingMore: append,
+        error: null,
+      },
+    }));
+    try {
+      const response = await this.api.get<ApiEnvelope<CustomerPortalIspInvoicePage>>(
+        `customer-portal/isp/subscriptions/${uuid}/invoices?limit=${this.invoicePageLimit}&offset=${offset}`,
+      );
+      const nextItems = Array.isArray(response.data?.items) ? response.data.items : [];
+      const total = typeof response.data?.total === 'number' ? response.data.total : nextItems.length;
+      const latest = this.getInvoicesState(uuid);
+      this.invoicesState.update((prev) => ({
+        ...prev,
+        [uuid]: {
+          ...latest,
+          loaded: true,
+          loading: false,
+          loadingMore: false,
+          error: null,
+          items: append ? [...latest.items, ...nextItems] : nextItems,
+          total,
+        },
+      }));
+    } catch (err) {
+      const latest = this.getInvoicesState(uuid);
+      this.invoicesState.update((prev) => ({
+        ...prev,
+        [uuid]: {
+          ...latest,
+          loading: false,
+          loadingMore: false,
+          error: mapIspPortalErrorKey(err, 'internet.invoicesLoadError'),
+        },
+      }));
+    }
+  }
+
+  async loadMoreInvoices(uuid: string): Promise<void> {
+    const current = this.getInvoicesState(uuid);
+    if (current.loading || current.loadingMore) return;
+    await this.loadInvoices(uuid, current.items.length, true);
+  }
+
+  async reissueInvoice(subscriptionUUID: string, paymentUUID: string): Promise<void> {
+    this.reissuingPayment.set(paymentUUID);
+    try {
+      await this.api.post<ApiEnvelope<unknown>>(
+        `customer-portal/financial/boletos/${encodeURIComponent(paymentUUID)}/second-copy`,
+        {},
+      );
+      this.snackBar.open(this.i18n.t('internet.invoiceReissued'), this.i18n.t('common.ok'), {
+        duration: 6000,
+      });
+      await this.loadInvoices(subscriptionUUID, 0, false);
+    } catch (err) {
+      const status = (err as { status?: number } | null)?.status;
+      this.snackBar.open(
+        this.i18n.t(
+          status === 409 ? 'internet.invoiceReissueUnavailable' : 'internet.invoiceReissueFailed',
+        ),
+        this.i18n.t('common.ok'),
+        { duration: 6000 },
+      );
+    } finally {
+      this.reissuingPayment.set(null);
+    }
+  }
+
+  async copyToClipboard(text: string, labelKey: string): Promise<void> {
+    const label = this.i18n.t(labelKey);
+    let copied = false;
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+    }
+    if (!copied && typeof document !== 'undefined') {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        copied = typeof document.execCommand === 'function' && document.execCommand('copy');
+      } catch {
+        copied = false;
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
+    if (copied) {
+      this.snackBar.open(this.i18n.t('internet.invoiceCopied', { label }), undefined, {
+        duration: 3000,
+      });
+    } else {
+      this.snackBar.open(this.i18n.t('internet.invoiceCopyFailed', { label }), this.i18n.t('common.ok'), {
+        duration: 5000,
+      });
+    }
   }
 
   async openChangePlan(sub: CustomerPortalIspSubscription): Promise<void> {

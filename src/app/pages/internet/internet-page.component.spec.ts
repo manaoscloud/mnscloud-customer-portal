@@ -1,11 +1,13 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslocoTestingModule } from '@jsverse/transloco';
 import en from '../../../../public/i18n/en-US.json';
 import { ApiError, ApiService } from '../../services/api.service';
 import { InternetPageComponent } from './internet-page.component';
 import {
+  type CustomerPortalIspInvoice,
   type CustomerPortalIspSubscription,
   type CustomerPortalIspSubscriptionDetail,
   type CustomerPortalIspSubscriptionStatus,
@@ -14,6 +16,7 @@ import {
   canRequestSuspension,
   equipmentStateKey,
   formatLocalDateInput,
+  invoiceStatusKey,
   isSuspensionStartDateValid,
   mapIspPortalErrorKey,
   normalizeNotice,
@@ -136,12 +139,18 @@ describe('internet model', () => {
     expect(noticeKindKey('something_else')).toBe('internet.noticeKind.unknown');
   });
 
-  it('maps equipment states to i18n keys', () => {
+  it('maps equipment states and invoice statuses to i18n keys', () => {
     expect(equipmentStateKey('reserved')).toBe('internet.equipmentState.reserved');
     expect(equipmentStateKey('allocated')).toBe('internet.equipmentState.allocated');
     expect(equipmentStateKey('installed')).toBe('internet.equipmentState.installed');
     expect(equipmentStateKey('other')).toBe('internet.equipmentState.unknown');
     expect(equipmentStateKey(null)).toBe('internet.equipmentState.unknown');
+
+    expect(invoiceStatusKey('open')).toBe('internet.invoiceStatus.open');
+    expect(invoiceStatusKey('overdue')).toBe('internet.invoiceStatus.overdue');
+    expect(invoiceStatusKey('paid')).toBe('internet.invoiceStatus.paid');
+    expect(invoiceStatusKey('cancelled')).toBe('internet.invoiceStatus.cancelled');
+    expect(invoiceStatusKey('other')).toBe('internet.invoiceStatus.unknown');
   });
 
   it('builds suspension request payload with local midnight converted to ISO UTC and validates start date bounds', () => {
@@ -270,6 +279,7 @@ describe('internet model', () => {
 describe('InternetPageComponent', () => {
   let apiGet: ReturnType<typeof vi.fn>;
   let apiPost: ReturnType<typeof vi.fn>;
+  let snackBarOpen: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     apiGet = vi.fn().mockImplementation((path: string) => {
@@ -279,9 +289,13 @@ describe('InternetPageComponent', () => {
       if (path.includes('/notices')) {
         return Promise.resolve({ data: { items: [] } });
       }
+      if (path.includes('/invoices')) {
+        return Promise.resolve({ data: { items: [], total: 0, limit: 12, offset: 0 } });
+      }
       return Promise.resolve({ data: { items: [SUBSCRIPTION] } });
     });
     apiPost = vi.fn().mockResolvedValue({ data: { result: { unlocked: 1 } } });
+    snackBarOpen = vi.fn();
 
     TestBed.configureTestingModule({
       imports: [
@@ -296,6 +310,10 @@ describe('InternetPageComponent', () => {
         {
           provide: ApiService,
           useValue: { get: apiGet, post: apiPost },
+        },
+        {
+          provide: MatSnackBar,
+          useValue: { open: snackBarOpen },
         },
       ],
     });
@@ -874,5 +892,229 @@ describe('InternetPageComponent', () => {
     fixture.detectChanges();
     expect(component.detailError()).toBe(true);
     expect((fixture.nativeElement as HTMLElement).textContent).toContain(en['internet.detailError']);
+  });
+
+  it('loads and renders subscription invoices on open with Pix, boleto, and pagination', async () => {
+    const overdueInvoice: CustomerPortalIspInvoice = {
+      invoiceUUID: 'inv-1',
+      invoiceID: 5001,
+      periodStart: '2026-11-01',
+      periodEnd: '2026-11-30',
+      issueDate: '2026-11-01',
+      dueDate: '2026-11-10',
+      amount: 99.9,
+      subscriptionAmount: 99.9,
+      currency: 'BRL',
+      status: 'overdue',
+      contractID: 77,
+      payment: {
+        paymentUUID: 'pay-1',
+        status: 'overdue',
+        billingType: 'BOLETO',
+        invoiceUrl: 'https://pay.example.test/invoice/1',
+        reissueOption: 'available',
+        paidAt: null,
+        barcode: '23790000000000000000000000000000000000000000',
+        digitableLine: '23793.38128 60000.000003 00000.000406 1 84340000009990',
+        pixCopyPaste: '00020126580014br.gov.bcb.pix0136test-pix-payload',
+        pixEncodedImage: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB',
+        boletoUrl: 'https://pay.example.test/boleto/1',
+      },
+    };
+    const paidInvoice: CustomerPortalIspInvoice = {
+      invoiceUUID: 'inv-2',
+      invoiceID: 5000,
+      periodStart: '2026-10-01',
+      periodEnd: '2026-10-31',
+      issueDate: '2026-10-01',
+      dueDate: '2026-10-10',
+      amount: 99.9,
+      subscriptionAmount: 99.9,
+      currency: 'BRL',
+      status: 'paid',
+      contractID: 77,
+      payment: null,
+    };
+
+    apiGet.mockImplementation((path: string) => {
+      if (path === 'customer-portal/isp/subscriptions/sub-1/invoices?limit=12&offset=0') {
+        return Promise.resolve({
+          data: { items: [overdueInvoice], total: 2, limit: 12, offset: 0 },
+        });
+      }
+      if (path === 'customer-portal/isp/subscriptions/sub-1/invoices?limit=12&offset=1') {
+        return Promise.resolve({
+          data: { items: [paidInvoice], total: 2, limit: 12, offset: 1 },
+        });
+      }
+      if (path.includes('/status')) return Promise.resolve({ data: { status: STATUS } });
+      if (path.includes('/notices')) return Promise.resolve({ data: { items: [] } });
+      return Promise.resolve({ data: { items: [SUBSCRIPTION] } });
+    });
+
+    const fixture = TestBed.createComponent(InternetPageComponent);
+    const component = fixture.componentInstance;
+    await component.load();
+    fixture.detectChanges();
+
+    const toggleBtn = (fixture.nativeElement as HTMLElement).querySelector(
+      '.invoices-toggle',
+    ) as HTMLButtonElement;
+    expect(toggleBtn).toBeTruthy();
+    toggleBtn.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(apiGet).toHaveBeenCalledWith(
+      'customer-portal/isp/subscriptions/sub-1/invoices?limit=12&offset=0',
+    );
+    const el = fixture.nativeElement as HTMLElement;
+    const text = el.textContent ?? '';
+    expect(text).toContain('#5001');
+    expect(text).toContain(en['internet.invoiceStatus.overdue']);
+    expect(text).toContain('00020126580014br.gov.bcb.pix0136test-pix-payload');
+    expect(text).toContain('23793.38128 60000.000003 00000.000406 1 84340000009990');
+
+    const qrImg = el.querySelector('.pix-qrcode-image') as HTMLImageElement;
+    expect(qrImg?.getAttribute('src')).toBe(
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB',
+    );
+
+    const links = Array.from(el.querySelectorAll('.invoice-actions a')) as HTMLAnchorElement[];
+    expect(links.some((a) => a.href === 'https://pay.example.test/boleto/1')).toBe(true);
+    expect(links.some((a) => a.href === 'https://pay.example.test/invoice/1')).toBe(true);
+    expect(links.every((a) => a.target === '_blank' && a.rel === 'noopener')).toBe(true);
+
+    // Load more
+    const moreBtn = el.querySelector('.invoices-more button') as HTMLButtonElement;
+    expect(moreBtn).toBeTruthy();
+    moreBtn.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(apiGet).toHaveBeenCalledWith(
+      'customer-portal/isp/subscriptions/sub-1/invoices?limit=12&offset=1',
+    );
+    expect(el.textContent).toContain('#5000');
+    expect(el.textContent).toContain(en['internet.invoiceStatus.paid']);
+  });
+
+  it('copies Pix copy-and-paste to clipboard and shows toast', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const fixture = TestBed.createComponent(InternetPageComponent);
+    const component = fixture.componentInstance;
+    await component.copyToClipboard('pix-code-123', 'internet.invoicePixLabel');
+
+    expect(writeText).toHaveBeenCalledWith('pix-code-123');
+    expect(snackBarOpen).toHaveBeenCalledWith(
+      expect.stringContaining(en['internet.invoicePixLabel']),
+      undefined,
+      { duration: 3000 },
+    );
+  });
+
+  it('calls second-copy endpoint and reloads invoices', async () => {
+    const overdueInvoice: CustomerPortalIspInvoice = {
+      invoiceUUID: 'inv-1',
+      invoiceID: 5001,
+      periodStart: '2026-11-01',
+      periodEnd: '2026-11-30',
+      issueDate: '2026-11-01',
+      dueDate: '2026-11-10',
+      amount: 99.9,
+      subscriptionAmount: 99.9,
+      currency: 'BRL',
+      status: 'overdue',
+      contractID: 77,
+      payment: {
+        paymentUUID: 'pay-1',
+        status: 'overdue',
+        billingType: 'BOLETO',
+        invoiceUrl: null,
+        reissueOption: 'available',
+        paidAt: null,
+        barcode: null,
+        digitableLine: null,
+        pixCopyPaste: null,
+        pixEncodedImage: null,
+        boletoUrl: null,
+      },
+    };
+
+    apiGet.mockImplementation((path: string) => {
+      if (path.includes('/invoices')) {
+        return Promise.resolve({
+          data: { items: [overdueInvoice], total: 1, limit: 12, offset: 0 },
+        });
+      }
+      if (path.includes('/status')) return Promise.resolve({ data: { status: STATUS } });
+      if (path.includes('/notices')) return Promise.resolve({ data: { items: [] } });
+      return Promise.resolve({ data: { items: [SUBSCRIPTION] } });
+    });
+
+    const fixture = TestBed.createComponent(InternetPageComponent);
+    const component = fixture.componentInstance;
+    await component.load();
+    await component.loadInvoices('sub-1', 0, false);
+    apiGet.mockClear();
+
+    await component.reissueInvoice('sub-1', 'pay-1');
+
+    expect(apiPost).toHaveBeenCalledWith(
+      'customer-portal/financial/boletos/pay-1/second-copy',
+      {},
+    );
+    expect(apiGet).toHaveBeenCalledWith(
+      'customer-portal/isp/subscriptions/sub-1/invoices?limit=12&offset=0',
+    );
+    expect(snackBarOpen).toHaveBeenCalledWith(
+      en['internet.invoiceReissued'],
+      en['common.ok'],
+      { duration: 6000 },
+    );
+  });
+
+  it('shows overdue warning next to trust-unlock when dunningBlocked or overdueInvoices > 0 and opens Faturas', async () => {
+    const overdueSub: CustomerPortalIspSubscription = {
+      ...SUBSCRIPTION,
+      dunningBlocked: 1,
+      trustUnlockActive: 0,
+      overdueInvoices: 2,
+      openInvoices: 3,
+    };
+    apiGet.mockImplementation((path: string) => {
+      if (path.includes('/invoices')) {
+        return Promise.resolve({ data: { items: [], total: 0, limit: 12, offset: 0 } });
+      }
+      if (path.includes('/status')) return Promise.resolve({ data: { status: STATUS } });
+      if (path.includes('/notices')) return Promise.resolve({ data: { items: [] } });
+      return Promise.resolve({ data: { items: [overdueSub] } });
+    });
+
+    const fixture = TestBed.createComponent(InternetPageComponent);
+    const component = fixture.componentInstance;
+    await component.load();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const warning = el.querySelector('.overdue-warning');
+    expect(warning).toBeTruthy();
+    expect(warning?.textContent).toContain('2');
+
+    const openBtn = warning?.querySelector('button') as HTMLButtonElement;
+    expect(openBtn).toBeTruthy();
+    openBtn.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(component.getInvoicesState('sub-1').open).toBe(true);
+    expect(apiGet).toHaveBeenCalledWith(
+      'customer-portal/isp/subscriptions/sub-1/invoices?limit=12&offset=0',
+    );
   });
 });
