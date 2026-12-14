@@ -8,7 +8,7 @@ export const ZIP_MAX_DOCUMENTS = 50;
 export type GedAccount = {
   AccountUUID: string; Name: string; OperationMode: string; StorageLimitBytes: number | null; StorageUsedBytes: number;
   ServiceAvailable: number | boolean; CanManageDossiers: number | boolean; CanManageDocuments: number | boolean; CanDelete: number | boolean;
-  CanManageUsers?: number | boolean; CanReview?: number | boolean;
+  CanManageUsers?: number | boolean; CanReview?: number | boolean; SignatureProviderLabel?: string | null;
 };
 export type GedDossier = {
   DossierUUID: string; Name: string; Description?: string | null; Location?: string | null; Status: number; Revision: number;

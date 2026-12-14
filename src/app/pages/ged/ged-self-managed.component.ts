@@ -5,6 +5,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { GedManageService } from './ged-manage.service';
+import { GedSignatureRequestsSectionComponent } from './ged-signature-requests-section.component';
 import {
   GedAccount, GedDossier, GedTrashItem, ZIP_MAX_DOCUMENTS, canDownloadZip, folderFlag, folderIsProtected, formatBytes, gedErrorKey, isOn, storagePercent,
 } from './ged-manage';
@@ -12,7 +13,7 @@ import {
 /** Folders, upload, ZIP and trash of one account in customer mode. The document list stays in the page. */
 @Component({
   selector: 'mcp-ged-self-managed',
-  imports: [DatePipe, MatButtonModule, MatIconModule, MatProgressBarModule, TranslocoPipe],
+  imports: [DatePipe, MatButtonModule, MatIconModule, MatProgressBarModule, TranslocoPipe, GedSignatureRequestsSectionComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="manage" [attr.aria-label]="'ged.manage.title' | transloco">
@@ -64,6 +65,7 @@ import {
         </ul>
       }
     </section>
+    <mcp-ged-signature-requests-section [account]="account()" />
   `,
   styles: [`
     .manage { display: grid; gap: 12px; margin-bottom: 24px; }
