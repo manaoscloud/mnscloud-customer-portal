@@ -22,10 +22,28 @@ export type CustomerPortalIspSubscription = {
   addressMunicipalityCode: string | null;
   dunningBlocked: number;
   trustUnlockActive: number;
+  trustUnlockRemaining?: number;
   pendingPlanUUID?: string | null;
   pendingPlanName?: string | null;
   pendingPlanDate?: string | null;
   equipments?: CustomerPortalIspEquipment[];
+};
+
+export type CustomerPortalIspInstallationAddress = {
+  street?: string | null;
+  number?: string | null;
+  complement?: string | null;
+  district?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip?: string | null;
+  municipalityCode?: string | null;
+};
+
+export type CustomerPortalIspSubscriptionDetail = CustomerPortalIspSubscription & {
+  addressComplement: string | null;
+  installationAddress: CustomerPortalIspInstallationAddress | null;
+  contractID: number | string | null;
 };
 
 export type CustomerPortalIspPlan = {
@@ -40,6 +58,7 @@ export type CustomerPortalIspEquipment = {
   macAddress: string | null;
   gponSn: string | null;
   state: string;
+  productName: string | null;
 };
 
 export type CustomerPortalIspCancelResult = {
@@ -276,6 +295,19 @@ export function suspensionStateKey(state: string | null | undefined): string {
   return state === 'scheduled'
     ? 'internet.suspensionState.scheduled'
     : 'internet.suspensionState.active';
+}
+
+export function equipmentStateKey(state: string | null | undefined): string {
+  switch (state) {
+    case 'reserved':
+      return 'internet.equipmentState.reserved';
+    case 'allocated':
+      return 'internet.equipmentState.allocated';
+    case 'installed':
+      return 'internet.equipmentState.installed';
+    default:
+      return 'internet.equipmentState.unknown';
+  }
 }
 
 export function noticeKindKey(kind: string | null | undefined): string {
