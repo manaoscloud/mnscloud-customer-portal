@@ -13,7 +13,7 @@ describe('GED signature request helpers', () => {
   it('validates 1-10 signers and builds the exact API payload', () => {
     expect(validateSigners([{ name: ' A ', email: 'A@EXAMPLE.COM', cpf: '123' }])).toBe(true);
     expect(validateSigners([])).toBe(false);
-    expect(buildSignatureRequestPayload('A'.repeat(32), [{ name: ' A ', email: 'A@EXAMPLE.COM', cpf: '123' }], ' hello ', '')).toEqual({ uuid: 'A'.repeat(32), signers: [{ name: 'A', email: 'a@example.com' }], message: 'hello' });
+    expect(buildSignatureRequestPayload('A'.repeat(32), [{ name: ' A ', email: 'A@EXAMPLE.COM', cpf: ' 123 ' }], ' hello ', '')).toEqual({ uuid: 'A'.repeat(32), signers: [{ name: 'A', email: 'a@example.com', document: '123' }], message: 'hello' });
   });
   it('counts exact signer progress and exposes server-authorized actions', () => {
     expect(requestSigners(request)).toHaveLength(2);

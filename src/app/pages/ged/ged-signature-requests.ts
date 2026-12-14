@@ -8,7 +8,7 @@ export type SignatureRequest = {
   GsrSignerStatus?: SignatureSigner[]; CanResend?: boolean | number; CanCancel?: boolean | number; CanDownloadSigned?: boolean | number;
 };
 export type SignatureSignerInput = { name: string; email: string; cpf?: string };
-export type SignatureRequestInput = { uuid: string; signers: SignatureSignerInput[]; message?: string; dueDate?: string };
+export type SignatureRequestInput = { uuid: string; signers: Array<{ name: string; email: string; document?: string }>; message?: string; dueDate?: string };
 
 export const isOn = (value: unknown): boolean => value === true || Number(value) === 1;
 export const requestSigners = (request: SignatureRequest): SignatureSigner[] => request.GsrSignerStatus ?? [];
@@ -21,7 +21,7 @@ export function validateSigners(signers: SignatureSignerInput[]): boolean {
   return Array.isArray(signers) && signers.length >= 1 && signers.length <= 10 && signers.every((s) => !!s.name.trim() && s.name.trim().length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.email.trim()) && s.email.trim().length <= 254);
 }
 export function buildSignatureRequestPayload(uuid: string, signers: SignatureSignerInput[], message: string, dueDate: string): SignatureRequestInput {
-  const payload: SignatureRequestInput = { uuid, signers: signers.map(({ name, email }) => ({ name: name.trim(), email: email.trim().toLowerCase() })) };
+  const payload: SignatureRequestInput = { uuid, signers: signers.map(({ name, email, cpf }) => ({ name: name.trim(), email: email.trim().toLowerCase(), ...(cpf?.trim() ? { document: cpf.trim() } : {}) })) };
   if (message.trim()) payload.message = message.trim();
   if (dueDate) payload.dueDate = dueDate;
   return payload;
