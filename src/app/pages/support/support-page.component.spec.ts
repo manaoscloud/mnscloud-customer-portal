@@ -189,6 +189,7 @@ describe('SupportTicketDialogComponent', () => {
     const fixture = TestBed.createComponent(SupportTicketDialogComponent);
     fixture.detectChanges();
     await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
 
     const comp = fixture.componentInstance;
     expect(comp.typeUUID).toBe('type-1');
