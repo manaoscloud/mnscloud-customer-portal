@@ -897,7 +897,7 @@ describe('InternetPageComponent', () => {
   it('loads and renders subscription invoices on open with Pix, boleto, and pagination', async () => {
     const overdueInvoice: CustomerPortalIspInvoice = {
       invoiceUUID: 'inv-1',
-      invoiceID: 5001,
+      invoiceID: '5001',
       periodStart: '2026-11-01',
       periodEnd: '2026-11-30',
       issueDate: '2026-11-01',
@@ -923,7 +923,7 @@ describe('InternetPageComponent', () => {
     };
     const paidInvoice: CustomerPortalIspInvoice = {
       invoiceUUID: 'inv-2',
-      invoiceID: 5000,
+      invoiceID: '5000',
       periodStart: '2026-10-01',
       periodEnd: '2026-10-31',
       issueDate: '2026-10-01',
@@ -1012,7 +1012,7 @@ describe('InternetPageComponent', () => {
 
     expect(writeText).toHaveBeenCalledWith('pix-code-123');
     expect(snackBarOpen).toHaveBeenCalledWith(
-      expect.stringContaining(en['internet.invoicePixLabel']),
+      'internet.invoiceCopied',
       undefined,
       { duration: 3000 },
     );
@@ -1021,7 +1021,7 @@ describe('InternetPageComponent', () => {
   it('calls second-copy endpoint and reloads invoices', async () => {
     const overdueInvoice: CustomerPortalIspInvoice = {
       invoiceUUID: 'inv-1',
-      invoiceID: 5001,
+      invoiceID: '5001',
       periodStart: '2026-11-01',
       periodEnd: '2026-11-30',
       issueDate: '2026-11-01',
@@ -1073,8 +1073,8 @@ describe('InternetPageComponent', () => {
       'customer-portal/isp/subscriptions/sub-1/invoices?limit=12&offset=0',
     );
     expect(snackBarOpen).toHaveBeenCalledWith(
-      en['internet.invoiceReissued'],
-      en['common.ok'],
+      'internet.invoiceReissued',
+      'common.ok',
       { duration: 6000 },
     );
   });

@@ -157,7 +157,7 @@ export type CustomerPortalIspInvoicePayment = {
 
 export type CustomerPortalIspInvoice = {
   invoiceUUID: string;
-  invoiceID: number | string;
+  invoiceID: string;
   periodStart: string | null;
   periodEnd: string | null;
   issueDate: string | null;
