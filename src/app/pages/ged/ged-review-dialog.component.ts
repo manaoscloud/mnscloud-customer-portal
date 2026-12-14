@@ -26,7 +26,7 @@ export type GedReviewDialogData = { item: GedReviewItem };
         <button matButton="outlined" type="button" (click)="open()" [disabled]="busy()"><mat-icon>download</mat-icon>{{ 'ged.review.open' | transloco }}</button>
       }
       <mat-form-field class="notes"><mat-label>{{ 'ged.review.notes' | transloco }}</mat-label>
-        <textarea matInput name="notes" rows="4" maxlength="2000" [(ngModel)]="notes" [disabled]="busy()"></textarea>
+        <textarea matInput name="notes" rows="4" maxlength="1000" [(ngModel)]="notes" [disabled]="busy()"></textarea>
         <mat-hint>{{ 'ged.review.notesHint' | transloco }}</mat-hint></mat-form-field>
       @if (error(); as e) { <p class="error" role="alert">{{ e.key | transloco: e.params }}</p> }
     </mat-dialog-content>
