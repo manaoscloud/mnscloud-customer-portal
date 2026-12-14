@@ -10,6 +10,23 @@ export const isOwner = (member: Pick<PortalMember, 'Role'>): boolean => member.R
 /** Actions show only where the API says the caller may edit; the primary owner is never editable here. */
 export const canEditMember = (member: Pick<PortalMember, 'IsPrimary' | 'CanEdit'>): boolean => !isOn(member.IsPrimary) && isOn(member.CanEdit);
 
+export type MemberAction = 'create' | 'update' | 'delete';
+
+/**
+ * The customer-portal session currently exposes the caller's role, but not its rule list.
+ * Owner/admin are the roles that can manage customer users; the API remains authoritative.
+ */
+export function hasMemberRule(callerRole: string | null | undefined, action: MemberAction): boolean {
+  if (callerRole !== 'CUSTOMER_OWNER' && callerRole !== 'CUSTOMER_ADMIN') return false;
+  return action === 'create' || action === 'update' || action === 'delete';
+}
+
+export const canAddMember = (callerRole: string | null | undefined): boolean => hasMemberRule(callerRole, 'create');
+export const canUpdateMember = (member: Pick<PortalMember, 'IsPrimary' | 'CanEdit'>, callerRole: string | null | undefined): boolean =>
+  hasMemberRule(callerRole, 'update') && canEditMember(member);
+export const canDeleteMember = (member: Pick<PortalMember, 'IsPrimary' | 'CanEdit'>, callerRole: string | null | undefined): boolean =>
+  hasMemberRule(callerRole, 'delete') && canEditMember(member);
+
 /** Roles the caller can assign: only the owner appoints administrators (the server enforces it too). */
 export function roleOptions(callerRole: string | null | undefined, current?: string): TeamRole[] {
   return callerRole === 'CUSTOMER_OWNER' || current === 'CUSTOMER_ADMIN' ? ['CUSTOMER_USER', 'CUSTOMER_ADMIN'] : ['CUSTOMER_USER'];

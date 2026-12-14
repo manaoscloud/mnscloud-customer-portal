@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../services/api.service';
 import type { PortalMember, PortalRule } from '../../services/portal-team.service';
 import {
-  canEditMember, createBody, isActiveMember, memberDisplay, roleOptions, ruleGroups, statusBody, teamErrorKey, updateBody, validMemberForm,
+  canAddMember, canDeleteMember, canEditMember, canUpdateMember, createBody, hasMemberRule, isActiveMember, memberDisplay, roleOptions, ruleGroups, statusBody, teamErrorKey, updateBody, validMemberForm,
 } from './users';
 
 const member = (over: Partial<PortalMember> = {}): PortalMember => ({
@@ -27,6 +27,30 @@ describe('team member rows', () => {
     expect(memberDisplay(primary, null)).toEqual({ name: 'ana.silva', email: '' });
     expect(memberDisplay(member({ Name: null, Email: null }), { name: 'Acme', email: 'a@acme.test' })).toEqual({ name: 'ana.silva', email: '' });
     expect(memberDisplay(member(), { name: 'Acme' })).toEqual({ name: 'Ana', email: 'ana@example.test' });
+  });
+});
+
+describe('caller member rules', () => {
+  it('uses the available owner/admin role for create, update and delete rules', () => {
+    for (const role of ['CUSTOMER_OWNER', 'CUSTOMER_ADMIN']) {
+      expect(hasMemberRule(role, 'create')).toBe(true);
+      expect(hasMemberRule(role, 'update')).toBe(true);
+      expect(hasMemberRule(role, 'delete')).toBe(true);
+      expect(canAddMember(role)).toBe(true);
+      expect(canUpdateMember(member(), role)).toBe(true);
+      expect(canDeleteMember(member(), role)).toBe(true);
+    }
+  });
+  it('hides all management actions for a user without a management role', () => {
+    expect(hasMemberRule('CUSTOMER_USER', 'create')).toBe(false);
+    expect(canAddMember('CUSTOMER_USER')).toBe(false);
+    expect(canUpdateMember(member(), 'CUSTOMER_USER')).toBe(false);
+    expect(canDeleteMember(member(), 'CUSTOMER_USER')).toBe(false);
+    expect(canAddMember(null)).toBe(false);
+  });
+  it('keeps the API row and primary-owner restrictions on update/delete', () => {
+    expect(canUpdateMember(member({ CanEdit: 0 }), 'CUSTOMER_ADMIN')).toBe(false);
+    expect(canDeleteMember(member({ IsPrimary: 1 }), 'CUSTOMER_OWNER')).toBe(false);
   });
 });
 

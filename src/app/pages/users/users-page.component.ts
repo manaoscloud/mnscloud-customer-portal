@@ -11,7 +11,7 @@ import { PortalMember, PortalTeamService } from '../../services/portal-team.serv
 import { UsersConfirmData, UsersConfirmDialogComponent } from './users-confirm-dialog.component';
 import { UsersDialogComponent, UsersDialogResult } from './users-dialog.component';
 import { UsersRulesDialogComponent } from './users-rules-dialog.component';
-import { KeyWithParams, canEditMember, isActiveMember, isOn, memberDisplay, statusBody, teamErrorKey } from './users';
+import { KeyWithParams, canAddMember, canDeleteMember, canUpdateMember, isActiveMember, isOn, memberDisplay, statusBody, teamErrorKey } from './users';
 
 /** Team members of the customer account: who can sign in to the portal and what each may do. */
 @Component({
@@ -26,7 +26,7 @@ import { KeyWithParams, canEditMember, isActiveMember, isOn, memberDisplay, stat
           <h1>{{ 'users.title' | transloco }}</h1>
           <p>{{ 'users.subtitle' | transloco }}</p>
         </div>
-        <button matButton="filled" type="button" (click)="add()"><mat-icon>person_add</mat-icon>{{ 'users.add' | transloco }}</button>
+        @if (canAdd()) { <button matButton="filled" type="button" (click)="add()"><mat-icon>person_add</mat-icon>{{ 'users.add' | transloco }}</button> }
       </header>
       @if (notice(); as n) { <p class="card notice" role="status">{{ n.key | transloco: n.params }}</p> }
       @if (error(); as e) { <p class="card error" role="alert">{{ e.key | transloco: e.params }}</p> }
@@ -50,11 +50,13 @@ import { KeyWithParams, canEditMember, isActiveMember, isOn, memberDisplay, stat
                   <td>{{ (active(member) ? 'users.active' : 'users.disabled') | transloco }}</td>
                   <td>{{ member.LastLoginAt ? (member.LastLoginAt | date: 'short') : ('users.never' | transloco) }}</td>
                   <td class="actions">
-                    @if (canEdit(member)) {
+                    @if (canUpdate(member)) {
                       <button matIconButton type="button" [attr.aria-label]="'users.edit' | transloco" [title]="'users.edit' | transloco" (click)="edit(member)"><mat-icon>edit</mat-icon></button>
                       <button matIconButton type="button" [attr.aria-label]="'users.permissions' | transloco" [title]="'users.permissions' | transloco" (click)="rules(member)"><mat-icon>tune</mat-icon></button>
                       <button matIconButton type="button" [attr.aria-label]="'users.resend' | transloco" [title]="'users.resend' | transloco" (click)="resend(member)"><mat-icon>forward_to_inbox</mat-icon></button>
                       <button matIconButton type="button" [attr.aria-label]="(active(member) ? 'users.disable' : 'users.enable') | transloco" [title]="(active(member) ? 'users.disable' : 'users.enable') | transloco" (click)="toggle(member)"><mat-icon>{{ active(member) ? 'person_off' : 'how_to_reg' }}</mat-icon></button>
+                    }
+                    @if (canDelete(member)) {
                       <button matIconButton type="button" [attr.aria-label]="'users.remove' | transloco" [title]="'users.remove' | transloco" (click)="remove(member)"><mat-icon>delete</mat-icon></button>
                     } @else if (primary(member)) {
                       <span class="meta">{{ 'users.primary' | transloco }}</span>
@@ -101,7 +103,9 @@ export class UsersPageComponent {
   }
 
   active(member: PortalMember) { return isActiveMember(member); }
-  canEdit(member: PortalMember) { return canEditMember(member); }
+  canAdd() { return canAddMember(this.callerRole()); }
+  canUpdate(member: PortalMember) { return canUpdateMember(member, this.callerRole()); }
+  canDelete(member: PortalMember) { return canDeleteMember(member, this.callerRole()); }
   primary(member: PortalMember) { return isOn(member.IsPrimary); }
   display(member: PortalMember) { return memberDisplay(member, this.auth.user()); }
 
