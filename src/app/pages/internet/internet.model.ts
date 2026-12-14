@@ -41,7 +41,7 @@ export type CustomerPortalIspInstallationAddress = {
 };
 
 export type CustomerPortalIspSubscriptionDetail = CustomerPortalIspSubscription & {
-  addressComplement: string | null;
+  addressComplement?: string | null;
   installationAddress: CustomerPortalIspInstallationAddress | null;
   contractID: number | string | null;
 };

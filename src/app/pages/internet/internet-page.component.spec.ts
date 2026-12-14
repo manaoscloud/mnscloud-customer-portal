@@ -439,7 +439,7 @@ describe('InternetPageComponent', () => {
     // 4. Confirm screen renders pending plan
     const updatedSub = component.subscriptions().find((s) => s.subscriptionUUID === subUUID);
     expect(updatedSub?.pendingPlanName).toBe('Fibra 1 Giga Gamer');
-    expect(component.changePlanSuccess()).toContain('Fibra 1 Giga Gamer');
+    expect(component.changePlanSuccess()).toBe('internet.changePlanSuccessWithPlan');
 
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
