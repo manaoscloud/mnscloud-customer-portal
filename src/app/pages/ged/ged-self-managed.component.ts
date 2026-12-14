@@ -6,7 +6,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { GedManageService } from './ged-manage.service';
 import {
-  GedAccount, GedDossier, GedTrashItem, ZIP_MAX_DOCUMENTS, canDownloadZip, folderIsProtected, formatBytes, gedErrorKey, isOn, storagePercent,
+  GedAccount, GedDossier, GedTrashItem, ZIP_MAX_DOCUMENTS, canDownloadZip, folderFlag, folderIsProtected, formatBytes, gedErrorKey, isOn, storagePercent,
 } from './ged-manage';
 
 /** Folders, upload, ZIP and trash of one account in customer mode. The document list stays in the page. */
@@ -23,7 +23,7 @@ import {
           @if (account().StorageLimitBytes) { <mat-progress-bar mode="determinate" [value]="percent()" [attr.aria-label]="'ged.manage.storageBar' | transloco" /> }
         </div>
         <div class="toolbar">
-          @if (canUpload()) { <button matButton="filled" type="button" (click)="send()"><mat-icon>upload_file</mat-icon>{{ 'ged.manage.send.open' | transloco }}</button> }
+          @if (canUpload() && canUploadHere()) { <button matButton="filled" type="button" (click)="send()"><mat-icon>upload_file</mat-icon>{{ 'ged.manage.send.open' | transloco }}</button> }
           <button matButton="outlined" type="button" (click)="zip()" [disabled]="!zipEnabled() || busy()">
             <mat-icon>folder_zip</mat-icon>{{ 'ged.manage.zip' | transloco }} ({{ selection().length }}/{{ max }})</button>
           @if (canDelete()) {
@@ -53,7 +53,7 @@ import {
               <button matButton [class.on]="dossierUUID() === folder.DossierUUID" type="button" (click)="dossierChange.emit(folder.DossierUUID)"
                 [attr.aria-pressed]="dossierUUID() === folder.DossierUUID">
                 <mat-icon>{{ folder.Status === 0 ? 'inventory_2' : 'folder' }}</mat-icon>{{ folder.Name }} ({{ folder.DocumentCount }})</button>
-              @if (canFolders()) {
+              @if (canFolders() && writable(folder)) {
                 <button matIconButton type="button" (click)="editFolder(folder)" [attr.aria-label]="'ged.manage.folder.edit' | transloco"><mat-icon>edit</mat-icon></button>
                 @if (!protectedFolder(folder)) {
                   <button matIconButton type="button" (click)="deleteFolder(folder)" [attr.aria-label]="'ged.manage.folder.deleteTitle' | transloco"><mat-icon>delete</mat-icon></button>
@@ -99,6 +99,12 @@ export class GedSelfManagedComponent {
   });
   readonly canFolders = computed(() => isOn(this.account().CanManageDossiers) && isOn(this.account().ServiceAvailable));
   readonly canUpload = computed(() => isOn(this.account().CanManageDocuments) && isOn(this.account().ServiceAvailable));
+  /** With a folder selected, sending needs write on it (the server enforces it too). */
+  readonly canUploadHere = computed(() => {
+    const folder = this.folders().find((f) => f.DossierUUID === this.dossierUUID());
+    return !folder || folderFlag(folder.CanWrite);
+  });
+  readonly writable = (folder: GedDossier): boolean => folderFlag(folder.CanWrite);
   readonly canDelete = computed(() => isOn(this.account().CanDelete));
   readonly canRestore = computed(() => this.canDelete() && isOn(this.account().ServiceAvailable));
   readonly zipEnabled = computed(() => canDownloadZip(this.selection()));

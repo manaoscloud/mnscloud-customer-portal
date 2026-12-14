@@ -7,8 +7,10 @@ import { GedFolderDialogComponent } from './ged-folder-dialog.component';
 import { GedMoveDialogComponent } from './ged-move-dialog.component';
 import { GedSendDialogComponent } from './ged-send-dialog.component';
 import {
-  DocumentType, GedAccount, GedDossier, GedTrashItem, ManagedDocument, activeFolders, canDownloadZip, zipFileName,
+  DocumentType, GedAccount, GedDossier, GedPortalGrant, GedPortalUser, GedReviewItem, GedTrashItem, ManagedDocument,
+  canDownloadZip, downloadName, writableFolders, zipFileName,
 } from './ged-manage';
+import { GrantBody, ReviewBody } from './ged-access';
 import { unwrap } from './ged-upload';
 
 type ListBody<T> = T[] | { items?: T[] };
@@ -34,6 +36,31 @@ export class GedManageService {
     if (!this.types) this.types = unwrap<{ types?: DocumentType[] }>(await this.api.get('customer-portal/ged/upload-options')).types ?? [];
     return this.types;
   }
+  async portalUsers(accountUUID: string): Promise<GedPortalUser[]> {
+    return itemsOf(unwrap<ListBody<GedPortalUser>>(await this.api.get(`customer-portal/ged/accounts/${encodeURIComponent(accountUUID)}/users?limit=200&offset=0`)));
+  }
+  async grants(accountUUID: string): Promise<GedPortalGrant[]> {
+    return itemsOf(unwrap<ListBody<GedPortalGrant>>(await this.api.get(`customer-portal/ged/accounts/${encodeURIComponent(accountUUID)}/grants?limit=500&offset=0`)));
+  }
+  /** Creates (no revision) or changes a grant; all flags off removes it. */
+  saveGrant(dossierUUID: string, portalUserUUID: string, body: GrantBody): Promise<unknown> {
+    return this.api.put(`customer-portal/ged/dossiers/${encodeURIComponent(dossierUUID)}/grants/${encodeURIComponent(portalUserUUID)}`, body);
+  }
+  async reviewQueue(accountUUID: string): Promise<GedReviewItem[]> {
+    return itemsOf(unwrap<ListBody<GedReviewItem>>(await this.api.get(`customer-portal/ged/accounts/${encodeURIComponent(accountUUID)}/review-queue?limit=100&offset=0`)));
+  }
+  review(documentUUID: string, body: ReviewBody): Promise<unknown> {
+    return this.api.post(`customer-portal/ged/documents/${encodeURIComponent(documentUUID)}/review`, body);
+  }
+  /** Opens the latest version of a document under review (same content route as the S1 download). */
+  async openVersion(item: GedReviewItem): Promise<void> {
+    if (!item.LatestVersionUUID) return;
+    const blob = await this.api.getBlob(`customer-portal/ged/documents/${encodeURIComponent(item.DocumentUUID)}/versions/${encodeURIComponent(item.LatestVersionUUID)}/content`);
+    const url = URL.createObjectURL(blob);
+    const link = window.document.createElement('a');
+    link.href = url; link.download = downloadName(item.Title, blob.type); link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 
   private async closed(open: () => { afterClosed(): { subscribe(cb: (v: boolean | undefined) => void): unknown } }): Promise<boolean> {
     return new Promise((resolve) => { open().afterClosed().subscribe((value) => resolve(value === true)); });
@@ -58,14 +85,14 @@ export class GedManageService {
     return this.closed(() => this.dialog.open(GedDocumentEditDialogComponent, { data: { document, types }, autoFocus: 'dialog' }));
   }
   async moveDocument(document: ManagedDocument, accountUUID: string): Promise<boolean> {
-    const folders = activeFolders(await this.dossiers(accountUUID));
+    const folders = writableFolders(await this.dossiers(accountUUID));
     return this.closed(() => this.dialog.open(GedMoveDialogComponent, { data: { document, folders }, autoFocus: 'dialog' }));
   }
   /** New documents in a folder (several files) or, with `document`, a new version of it. */
   async send(account: GedAccount, folderUUID?: string, document?: ManagedDocument): Promise<boolean> {
     const [folders, types] = await Promise.all([this.dossiers(account.AccountUUID), this.documentTypes()]);
     return this.closed(() => this.dialog.open(GedSendDialogComponent, {
-      data: { account, folders: activeFolders(folders), types, folderUUID, document }, width: '640px', maxWidth: '95vw', disableClose: true, autoFocus: 'dialog',
+      data: { account, folders: writableFolders(folders), types, folderUUID, document }, width: '640px', maxWidth: '95vw', disableClose: true, autoFocus: 'dialog',
     }));
   }
   async downloadZip(uuids: string[]): Promise<void> {
