@@ -5,6 +5,7 @@ import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { TranslocoPipe } from '@jsverse/transloco';
+import { RouterLink } from '@angular/router';
 import {
   GRANT_FLAGS, GrantDraft, GrantFlag, accessVisibility, customerUsers, findGrant, fullAccessUsers, grantBody, grantDraft, matrixCellKey, matrixFolders, setGrantFlag,
 } from './ged-access';
@@ -17,7 +18,7 @@ type Tab = 'permissions' | 'approvals';
 /** "Permissões" (who sees and acts on which folder) and "Aprovações" (review queue) of a customer-mode account. */
 @Component({
   selector: 'mcp-ged-access-panel',
-  imports: [DatePipe, MatButtonModule, MatCheckboxModule, MatIconModule, TranslocoPipe],
+  imports: [DatePipe, RouterLink, MatButtonModule, MatCheckboxModule, MatIconModule, TranslocoPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (visible().permissions || visible().approvals) {
@@ -39,7 +40,7 @@ type Tab = 'permissions' | 'approvals';
           @if (admins().length) {
             <p class="meta"><mat-icon inline>verified_user</mat-icon> {{ 'ged.access.fullAccess' | transloco }}: {{ adminNames() }}</p>
           }
-          @if (users().length === 0) { <p class="card">{{ 'ged.access.noUsers' | transloco }}</p> }
+          @if (users().length === 0) { <p class="card">{{ 'ged.access.noUsers' | transloco }} <a routerLink="/users">{{ 'ged.access.manageUsers' | transloco }}</a></p> }
           @else if (folders().length === 0) { <p class="card">{{ 'ged.access.noFolders' | transloco }}</p> }
           @for (user of users(); track user.PortalUserUUID) {
             <article class="card user">
