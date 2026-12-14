@@ -26,6 +26,8 @@ export type CustomerPortalIspSubscription = {
   pendingPlanUUID?: string | null;
   pendingPlanName?: string | null;
   pendingPlanDate?: string | null;
+  openInvoices?: number;
+  overdueInvoices?: number;
   equipments?: CustomerPortalIspEquipment[];
 };
 
@@ -135,6 +137,44 @@ export type CustomerPortalIspTrustUnlockResult = {
   days: number;
   remainingThisMonth: number;
   reason: string;
+};
+
+export type CustomerPortalIspInvoiceStatus = 'open' | 'overdue' | 'paid' | 'cancelled';
+
+export type CustomerPortalIspInvoicePayment = {
+  paymentUUID: string;
+  status: string;
+  billingType: string | null;
+  invoiceUrl: string | null;
+  reissueOption: 'available' | 'none';
+  paidAt: string | null;
+  barcode: string | null;
+  digitableLine: string | null;
+  pixCopyPaste: string | null;
+  pixEncodedImage: string | null;
+  boletoUrl: string | null;
+};
+
+export type CustomerPortalIspInvoice = {
+  invoiceUUID: string;
+  invoiceID: string;
+  periodStart: string | null;
+  periodEnd: string | null;
+  issueDate: string | null;
+  dueDate: string;
+  amount: number;
+  subscriptionAmount: number;
+  currency: string;
+  status: CustomerPortalIspInvoiceStatus | string;
+  contractID: number | string | null;
+  payment: CustomerPortalIspInvoicePayment | null;
+};
+
+export type CustomerPortalIspInvoicePage = {
+  items: CustomerPortalIspInvoice[];
+  total: number;
+  limit: number;
+  offset: number;
 };
 
 const KNOWN_ISP_PORTAL_ERRORS: ReadonlyMap<string, string> = new Map([
@@ -322,6 +362,21 @@ export function noticeKindKey(kind: string | null | undefined): string {
       return 'internet.noticeKind.suspension_requested';
     default:
       return 'internet.noticeKind.unknown';
+  }
+}
+
+export function invoiceStatusKey(status: string | null | undefined): string {
+  switch (status) {
+    case 'open':
+      return 'internet.invoiceStatus.open';
+    case 'overdue':
+      return 'internet.invoiceStatus.overdue';
+    case 'paid':
+      return 'internet.invoiceStatus.paid';
+    case 'cancelled':
+      return 'internet.invoiceStatus.cancelled';
+    default:
+      return 'internet.invoiceStatus.unknown';
   }
 }
 
