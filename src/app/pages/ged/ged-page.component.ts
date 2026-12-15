@@ -17,6 +17,8 @@ import { GedUploadSectionComponent } from './ged-upload-section.component';
 import { GedSignatureSectionComponent } from './ged-signature-section.component';
 import { GedSelfManagedComponent } from './ged-self-managed.component';
 import { GedAccessPanelComponent } from './ged-access-panel.component';
+import { GedSignatureRequestDialogComponent } from './ged-signature-request-dialog.component';
+import { isReadyForSignature } from './ged-signature-requests';
 import { GedManageService } from './ged-manage.service';
 import { GedAccount, ManagedDocument, ZIP_MAX_DOCUMENTS, downloadName, gedErrorKey, reviewChip, isCustomerMode, isOn, selectAll, toggleSelection } from './ged-manage';
 
@@ -26,7 +28,7 @@ type PublishedDocument = {
   GedAccountGacUUID?: string; GedDossierGdsUUID?: string; RegDocumentTypeRdtUUID?: string | null; RdtName?: string | null; RdvPageCount?: number;
   RdcRevision?: number; RdcNotes?: string | null; OperationMode?: string; CanManage?: number | boolean; CanDelete?: number | boolean;
   signature?: { state: 'sent' | 'completed'; level: 'simple' | 'qualified'; verificationCode: string; completedAt: string | null } | null;
-  RdcReviewState?: string | null; RdcReviewNotes?: string | null;
+  RdcReviewState?: string | null; RdcReviewNotes?: string | null; RdvMimeType?: string | null;
 };
 type Facets = {
   accounts: { GedAccountGacUUID: string; GacName: string }[];
@@ -134,6 +136,7 @@ type DocumentPage = { items: PublishedDocument[]; total: number; limit: number; 
               <mat-icon>download</mat-icon>{{ 'ged.download' | transloco }}
             </button>
             @if (canManage(document)) {
+              @if (readyForSignature(document)) { <button matButton="outlined" type="button" (click)="requestSignature(document)"><mat-icon>draw</mat-icon>{{ 'ged.signatureRequests.request' | transloco }}</button> }
               <button matButton="outlined" type="button" (click)="newVersion(document)"><mat-icon>upload_file</mat-icon>{{ 'ged.manage.newVersion' | transloco }}</button>
               <button matButton="outlined" type="button" (click)="edit(document)"><mat-icon>edit</mat-icon>{{ 'ged.manage.edit' | transloco }}</button>
               <button matButton="outlined" type="button" (click)="move(document)"><mat-icon>drive_file_move</mat-icon>{{ 'ged.manage.move.title' | transloco }}</button>
@@ -254,6 +257,11 @@ export class GedPageComponent {
   canDelete(document: PublishedDocument): boolean {
     const account = this.customerAccount();
     return !!account && document.OperationMode === 'customer' && isOn(document.CanDelete) && isOn(account.ServiceAvailable);
+  }
+  readyForSignature(document: PublishedDocument): boolean { return isReadyForSignature(document) && (!document.RdvMimeType || document.RdvMimeType === 'application/pdf'); }
+  requestSignature(document: PublishedDocument) {
+    if (!this.readyForSignature(document)) return;
+    this.dialog.open(GedSignatureRequestDialogComponent, { width: '720px', maxWidth: '95vw', autoFocus: 'dialog', data: { documentUUID: document.RdcUUID, title: document.RdcTitle, providerLabel: this.customerAccount()?.SignatureProviderLabel } }).afterClosed().subscribe((created) => { if (created) void this.load(this.offset()); });
   }
   toggle(uuid: string) {
     const result = toggleSelection(this.selected(), uuid);
