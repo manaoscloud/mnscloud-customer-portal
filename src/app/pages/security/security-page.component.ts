@@ -8,6 +8,7 @@ import { MatSelectModule } from '@angular/material/select';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { ApiService } from '../../services/api.service';
 import type { ApiEnvelope } from '../../models/session.model';
+import { RiskRulesPanelComponent } from './risk-rules-panel.component';
 
 export type SecurityAccount = {
   CyaUUID: string;
@@ -23,6 +24,7 @@ export type SecurityAccount = {
   SecretReveal: number;
   Vulnerabilities?: number;
   VulnAccept?: number;
+  VulnRules?: number;
 };
 type Dashboard = Record<string, number>;
 type Server = {
@@ -366,7 +368,7 @@ export function canRequestUnblock(account: SecurityAccount | null, block: Block)
 /** Security of the Cyber Security accounts the provider published to this customer, by grant. */
 @Component({
   selector: 'mcp-security-page',
-  imports: [FormsModule, MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatSelectModule, TranslocoPipe],
+  imports: [FormsModule, MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatSelectModule, TranslocoPipe, RiskRulesPanelComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="page">
@@ -727,6 +729,7 @@ export function canRequestUnblock(account: SecurityAccount | null, block: Block)
                   </button>
                 </nav>
               }
+              <mcp-risk-rules-panel [account]="account()" [servers]="servers()" />
             }
             @case ('hardening') {
               @if (hardening().length === 0) {
@@ -1254,7 +1257,7 @@ export class SecurityPageComponent {
       } else if (tab === 'threats') {
         await Promise.all([this.loadAlerts(0), this.loadBlocks()]);
       } else if (tab === 'vulnerabilities') {
-        await this.loadFindings(0);
+        await Promise.all([this.loadFindings(0), this.loadServers()]);
       } else if (tab === 'patches') {
         this.campaigns.set(
           (await this.api.get<ApiEnvelope<{ items: PatchCampaign[] }>>(`${this.base()}/patch-campaigns?limit=50`)).data?.items ?? [],
@@ -1341,6 +1344,12 @@ export class SecurityPageComponent {
     } catch {
       this.error.set('security.error');
     }
+  }
+
+  async loadServers() {
+    if (this.servers().length > 0) return;
+    const response = await this.api.get<ApiEnvelope<{ items: Server[] }>>(`${this.base()}/servers`);
+    this.servers.set(response.data?.items ?? []);
   }
 
   toggleFix(finding: Finding) {
