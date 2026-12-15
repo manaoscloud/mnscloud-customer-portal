@@ -1,7 +1,8 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
+import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslocoPipe } from '@jsverse/transloco';
@@ -12,6 +13,7 @@ import {
   type CustomerPortalIspActiveSuspension,
   type CustomerPortalIspCancelResult,
   type CustomerPortalIspChangePlanResult,
+  type CustomerPortalIspDiagnose,
   type CustomerPortalIspInvoice,
   type CustomerPortalIspInvoicePage,
   type CustomerPortalIspNotice,
@@ -39,6 +41,12 @@ import {
   suspensionStateKey,
   trafficLabel,
 } from './internet.model';
+import { InternetService } from './internet.service';
+import {
+  SupportTicketDialogComponent,
+  type SupportTicketDialogData,
+} from '../support/support-ticket-dialog.component';
+import type { SupportTicketDetail } from '../support/support.model';
 
 type SubscriptionInvoicesState = {
   open: boolean;
@@ -48,6 +56,21 @@ type SubscriptionInvoicesState = {
   error: string | null;
   items: CustomerPortalIspInvoice[];
   total: number;
+};
+
+type DiagnoseMetaLine = {
+  key: string;
+  params: Record<string, string | number>;
+};
+
+type DiagnoseOutcomeView = {
+  titleKey: string;
+  descriptionKey: string | null;
+  descriptionParams?: Record<string, string | number>;
+  metaLines: DiagnoseMetaLine[];
+  suspensionPeriod: { startsAt: string | null; endsAt: string | null } | null;
+  outageBox: { subject: string | null; message: string | null } | null;
+  showTips: boolean;
 };
 
 @Component({
@@ -319,6 +342,17 @@ type SubscriptionInvoicesState = {
             }
 
             <div class="actions">
+              <button
+                matButton="filled"
+                color="primary"
+                type="button"
+                data-testid="no-internet-btn"
+                (click)="openDiagnose(sub)"
+              >
+                <mat-icon>troubleshoot</mat-icon>
+                {{ 'internet.noInternetAction' | transloco }}
+              </button>
+
               @if (sub.dunningBlocked === 1 && sub.trustUnlockActive !== 1) {
                 <button
                   matButton="filled"
@@ -401,7 +435,7 @@ type SubscriptionInvoicesState = {
               </a>
             </div>
 
-            <section class="invoices-section">
+            <section class="invoices-section" [attr.data-invoices-for]="sub.subscriptionUUID">
               <button
                 type="button"
                 class="invoices-toggle"
@@ -777,6 +811,134 @@ type SubscriptionInvoicesState = {
                 {{ 'internet.suspendSubmit' | transloco }}
               </button>
             </div>
+          </div>
+        </div>
+      }
+
+      <!-- Guided Connection Diagnose Modal -->
+      @if (diagnoseTarget(); as target) {
+        <div class="modal-backdrop">
+          <div class="modal card detail-modal" role="dialog" aria-modal="true" data-testid="diagnose-dialog">
+            <h3>{{ 'internet.diagnose.title' | transloco }}</h3>
+
+            @if (diagnosing()) {
+              <p role="status">{{ 'internet.diagnose.loading' | transloco }}</p>
+            } @else if (diagnoseError(); as errKey) {
+              <p class="form-error" role="alert">{{ errKey | transloco }}</p>
+              <div class="modal-actions">
+                <button matButton="outlined" type="button" (click)="closeDialogs()">
+                  {{ 'internet.dialogClose' | transloco }}
+                </button>
+                <button matButton="filled" type="button" (click)="retryDiagnose()">
+                  <mat-icon>refresh</mat-icon>
+                  {{ 'internet.diagnose.retry' | transloco }}
+                </button>
+              </div>
+            } @else if (diagnoseResult(); as diag) {
+              @if (diagnoseView(); as view) {
+                <div class="diagnose-outcome" [attr.data-outcome]="diag.outcome">
+                  <h4>{{ view.titleKey | transloco }}</h4>
+                  @if (view.descriptionKey; as descKey) {
+                    <p>{{ descKey | transloco: view.descriptionParams }}</p>
+                  }
+                  @for (line of view.metaLines; track line.key) {
+                    <p class="meta-line">{{ line.key | transloco: line.params }}</p>
+                  }
+                  @if (view.suspensionPeriod; as period) {
+                    <p class="meta-line">
+                      {{ 'internet.suspensionPeriod' | transloco }}:
+                      {{ formatDate(period.startsAt) }} –
+                      {{ formatDate(period.endsAt) }}
+                    </p>
+                  }
+                  @if (view.outageBox; as outage) {
+                    <div class="diagnose-outage-box">
+                      @if (outage.subject) {
+                        <strong>{{ outage.subject }}</strong>
+                      }
+                      @if (outage.message) {
+                        <p class="outage-message">{{ outage.message }}</p>
+                      }
+                    </div>
+                  }
+                  @if (view.showTips) {
+                    <div class="diagnose-tips">
+                      <strong>{{ 'internet.diagnose.tipsTitle' | transloco }}</strong>
+                      <ul>
+                        <li>{{ 'internet.diagnose.tips.checkCables' | transloco }}</li>
+                        <li>{{ 'internet.diagnose.tips.restartRouter' | transloco }}</li>
+                      </ul>
+                    </div>
+                  }
+                </div>
+              }
+
+              <div class="modal-actions diagnose-actions">
+                <button matButton="outlined" type="button" (click)="closeDialogs()">
+                  {{ 'internet.dialogClose' | transloco }}
+                </button>
+
+                @if (diag.outcome === 'payment_pending') {
+                  <button
+                    matButton="outlined"
+                    type="button"
+                    (click)="viewInvoicesFromDiagnose(target)"
+                  >
+                    <mat-icon>receipt_long</mat-icon>
+                    {{ 'internet.diagnose.actions.viewInvoices' | transloco }}
+                  </button>
+                  @if (diag.trustUnlock.available === 1) {
+                    <button
+                      matButton="filled"
+                      color="warn"
+                      type="button"
+                      (click)="trustUnlockFromDiagnose(target)"
+                      [disabled]="unlocking() === target.subscriptionUUID"
+                    >
+                      <mat-icon>lock_open</mat-icon>
+                      {{ 'internet.trustUnlockAction' | transloco }}
+                    </button>
+                  }
+                }
+
+                @if (
+                  diag.outcome === 'suspended' &&
+                  diag.suspension.kind === 'customer_request' &&
+                  diag.suspension.canEnd === 1 &&
+                  diag.suspension.holdUUID
+                ) {
+                  <button
+                    matButton="filled"
+                    type="button"
+                    (click)="endSuspensionFromDiagnose(target, diag)"
+                    [disabled]="endingSuspension()"
+                  >
+                    <mat-icon>play_circle</mat-icon>
+                    {{ 'internet.endSuspensionAction' | transloco }}
+                  </button>
+                }
+
+                @if (
+                  diag.canOpenTicket === 1 &&
+                  (diag.outcome === 'normal' ||
+                    diag.outcome === 'offline' ||
+                    (diag.outcome === 'suspended' && diag.suspension.kind === 'provider'))
+                ) {
+                  <button
+                    matButton="filled"
+                    type="button"
+                    (click)="openTicketFromDiagnose(target, diag)"
+                  >
+                    <mat-icon>confirmation_number</mat-icon>
+                    {{
+                      (diag.outcome === 'normal'
+                        ? 'internet.diagnose.actions.openTicketStillOffline'
+                        : 'internet.diagnose.actions.openTicket') | transloco
+                    }}
+                  </button>
+                }
+              </div>
+            }
           </div>
         </div>
       }
@@ -1407,12 +1569,55 @@ type SubscriptionInvoicesState = {
       display: flex;
       justify-content: center;
     }
+    .diagnose-outcome {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .diagnose-outcome h4 {
+      margin: 0;
+      font-size: 16px;
+    }
+    .diagnose-outcome p {
+      margin: 0;
+    }
+    .diagnose-tips {
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--mat-sys-surface-container);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .diagnose-tips ul {
+      margin: 0;
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .diagnose-outage-box {
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--mat-sys-surface-container);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .outage-message {
+      white-space: pre-wrap;
+    }
+    .diagnose-actions {
+      flex-wrap: wrap;
+    }
   `,
 })
 export class InternetPageComponent {
   private readonly api = inject(ApiService);
+  private readonly internetService = inject(InternetService);
   private readonly i18n = inject(PortalI18nService);
   private readonly snackBar = inject(MatSnackBar);
+  private readonly dialog = inject(MatDialog);
   readonly subscriptions = signal<CustomerPortalIspSubscription[]>([]);
   readonly statuses = signal<Record<string, CustomerPortalIspSubscriptionStatus>>({});
   readonly notices = signal<Record<string, CustomerPortalIspNotice[]>>({});
@@ -1455,6 +1660,15 @@ export class InternetPageComponent {
   readonly detailItem = signal<CustomerPortalIspSubscriptionDetail | null>(null);
   readonly loadingDetail = signal(false);
   readonly detailError = signal(false);
+
+  readonly diagnoseTarget = signal<CustomerPortalIspSubscription | null>(null);
+  readonly diagnoseResult = signal<CustomerPortalIspDiagnose | null>(null);
+  readonly diagnoseView = computed<DiagnoseOutcomeView | null>(() => {
+    const diag = this.diagnoseResult();
+    return diag ? this.buildDiagnoseOutcomeView(diag) : null;
+  });
+  readonly diagnosing = signal(false);
+  readonly diagnoseError = signal<string | null>(null);
 
   readonly speed = speedLabel;
   readonly traffic = trafficLabel;
@@ -1650,6 +1864,209 @@ export class InternetPageComponent {
     if (!value) return '—';
     const parsed = parsePortalDate(value);
     return parsed ? this.i18n.formatDate(parsed) : value;
+  }
+
+  formatDateTime(value: string | null | undefined): string {
+    if (!value) return '—';
+    const parsed = parsePortalDate(value);
+    return parsed ? parsed.toLocaleString(this.i18n.language()) : value;
+  }
+
+  openDiagnose(sub: CustomerPortalIspSubscription): void {
+    this.closeDialogs();
+    this.diagnoseTarget.set(sub);
+    void this.runDiagnose(sub.subscriptionUUID);
+  }
+
+  retryDiagnose(): void {
+    const target = this.diagnoseTarget();
+    if (!target) return;
+    void this.runDiagnose(target.subscriptionUUID);
+  }
+
+  private async runDiagnose(uuid: string): Promise<void> {
+    this.diagnosing.set(true);
+    this.diagnoseError.set(null);
+    this.diagnoseResult.set(null);
+    try {
+      const result = await this.internetService.diagnose(uuid);
+      if (this.diagnoseTarget()?.subscriptionUUID === uuid) {
+        this.diagnoseResult.set(result);
+      }
+    } catch (err) {
+      if (this.diagnoseTarget()?.subscriptionUUID === uuid) {
+        this.diagnoseError.set(mapIspPortalErrorKey(err, 'internet.diagnose.error'));
+      }
+    } finally {
+      if (this.diagnoseTarget()?.subscriptionUUID === uuid) {
+        this.diagnosing.set(false);
+      }
+    }
+  }
+
+  viewInvoicesFromDiagnose(sub: CustomerPortalIspSubscription): void {
+    this.closeDialogs();
+    this.openInvoicesSection(sub.subscriptionUUID);
+    if (typeof document !== 'undefined') {
+      const el = document.querySelector(`[data-invoices-for="${sub.subscriptionUUID}"]`);
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
+  }
+
+  async trustUnlockFromDiagnose(sub: CustomerPortalIspSubscription): Promise<void> {
+    this.closeDialogs();
+    await this.unlock(sub);
+  }
+
+  endSuspensionFromDiagnose(
+    sub: CustomerPortalIspSubscription,
+    diag: CustomerPortalIspDiagnose,
+  ): void {
+    const holdUUID = diag.suspension.holdUUID;
+    if (!holdUUID) return;
+    this.closeDialogs();
+    this.openEndSuspension(sub, {
+      holdUUID,
+      protocol: null,
+      startsAt: diag.suspension.startsAt,
+      endsAt: diag.suspension.endsAt,
+      state: 'active',
+    });
+  }
+
+  openTicketFromDiagnose(
+    sub: CustomerPortalIspSubscription,
+    diag: CustomerPortalIspDiagnose,
+  ): void {
+    this.closeDialogs();
+    const data: SupportTicketDialogData = {
+      preselectedSubscriptionUUID: sub.subscriptionUUID,
+      initialSubject: this.i18n.t('internet.diagnose.ticketSubject'),
+      initialDescription: this.buildDiagnoseTicketDescription(diag),
+    };
+    const ref = this.dialog.open(SupportTicketDialogComponent, {
+      width: '540px',
+      maxWidth: '95vw',
+      data,
+    });
+    ref.afterClosed().subscribe((created?: SupportTicketDetail) => {
+      if (created) {
+        this.snackBar.open(
+          this.i18n.t('internet.diagnose.ticketCreated', { protocol: created.ticketID ?? '' }),
+          undefined,
+          { duration: 4000 },
+        );
+      }
+    });
+  }
+
+  private buildDiagnoseOutcomeView(diag: CustomerPortalIspDiagnose): DiagnoseOutcomeView {
+    const view: DiagnoseOutcomeView = {
+      titleKey: '',
+      descriptionKey: null,
+      metaLines: [],
+      suspensionPeriod: null,
+      outageBox: null,
+      showTips: false,
+    };
+
+    const appendLastObserved = () => {
+      if (diag.connection.lastObservedAt) {
+        view.metaLines.push({
+          key: 'internet.diagnose.lastObservedAt',
+          params: { date: this.formatDateTime(diag.connection.lastObservedAt) },
+        });
+      }
+    };
+
+    switch (diag.outcome) {
+      case 'normal':
+        view.titleKey = 'internet.diagnose.outcomes.normal.title';
+        if (diag.connection.metricsAvailable === 1) {
+          view.descriptionKey = 'internet.diagnose.outcomes.normal.online';
+          appendLastObserved();
+        } else {
+          view.descriptionKey = 'internet.diagnose.outcomes.normal.notMeasured';
+        }
+        view.showTips = true;
+        return view;
+
+      case 'offline':
+        view.titleKey = 'internet.diagnose.outcomes.offline.title';
+        view.descriptionKey = 'internet.diagnose.outcomes.offline.description';
+        appendLastObserved();
+        view.showTips = true;
+        return view;
+
+      case 'payment_pending':
+        view.titleKey = 'internet.diagnose.outcomes.paymentPending.title';
+        view.descriptionKey = 'internet.diagnose.outcomes.paymentPending.summary';
+        view.descriptionParams = {
+          open: diag.payment.openCharges,
+          overdue: diag.payment.overdueCharges,
+        };
+        if (diag.payment.oldestDueDate) {
+          view.metaLines.push({
+            key: 'internet.diagnose.outcomes.paymentPending.oldestDue',
+            params: { date: this.formatDate(diag.payment.oldestDueDate) },
+          });
+        }
+        if (diag.trustUnlock.active === 1 && diag.trustUnlock.endsAt) {
+          view.metaLines.push({
+            key: 'internet.diagnose.outcomes.paymentPending.trustUnlockActive',
+            params: { date: this.formatDateTime(diag.trustUnlock.endsAt) },
+          });
+        }
+        return view;
+
+      case 'suspended':
+        if (diag.suspension.kind === 'customer_request') {
+          view.titleKey = 'internet.diagnose.outcomes.suspendedCustomer.title';
+          view.descriptionKey = 'internet.diagnose.outcomes.suspendedCustomer.description';
+          if (diag.suspension.startsAt || diag.suspension.endsAt) {
+            view.suspensionPeriod = {
+              startsAt: diag.suspension.startsAt,
+              endsAt: diag.suspension.endsAt,
+            };
+          }
+        } else {
+          view.titleKey = 'internet.diagnose.outcomes.suspendedProvider.title';
+          view.descriptionKey = 'internet.diagnose.outcomes.suspendedProvider.description';
+        }
+        return view;
+
+      case 'outage':
+        view.titleKey = 'internet.diagnose.outcomes.outage.title';
+        if (diag.outage.since) {
+          view.metaLines.push({
+            key: 'internet.diagnose.outcomes.outage.since',
+            params: { date: this.formatDateTime(diag.outage.since) },
+          });
+        }
+        view.outageBox = {
+          subject: diag.outage.subject,
+          message: diag.outage.message,
+        };
+        return view;
+
+      case 'cancelled':
+        view.titleKey = 'internet.diagnose.outcomes.cancelled.title';
+        view.descriptionKey = 'internet.diagnose.outcomes.cancelled.description';
+        return view;
+    }
+  }
+
+  private buildDiagnoseTicketDescription(diag: CustomerPortalIspDiagnose): string {
+    switch (diag.outcome) {
+      case 'normal':
+        return this.i18n.t('internet.diagnose.ticketDescription.normal');
+      case 'suspended':
+        return this.i18n.t('internet.diagnose.ticketDescription.suspendedProvider');
+      default:
+        return this.i18n.t('internet.diagnose.ticketDescription.offline');
+    }
   }
 
   formatCurrency(value: number, currency?: string | null): string {
@@ -1946,6 +2363,10 @@ export class InternetPageComponent {
     this.detailItem.set(null);
     this.detailError.set(false);
     this.loadingDetail.set(false);
+    this.diagnoseTarget.set(null);
+    this.diagnoseResult.set(null);
+    this.diagnoseError.set(null);
+    this.diagnosing.set(false);
     this.actionErrorKey.set(null);
   }
 }

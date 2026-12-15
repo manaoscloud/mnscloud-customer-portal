@@ -177,6 +177,55 @@ export type CustomerPortalIspInvoicePage = {
   offset: number;
 };
 
+export type CustomerPortalIspDiagnoseOutcome =
+  | 'cancelled'
+  | 'suspended'
+  | 'payment_pending'
+  | 'outage'
+  | 'offline'
+  | 'normal';
+
+export type CustomerPortalIspDiagnose = {
+  subscriptionUUID: string;
+  subscriptionID: string;
+  checkedAt: string;
+  outcome: CustomerPortalIspDiagnoseOutcome;
+  serviceState: string;
+  connection: {
+    metricsAvailable: number;
+    isOnline: number | null;
+    lastObservedAt: string | null;
+  };
+  payment: {
+    blocked: number;
+    reduced: number;
+    openCharges: number;
+    overdueCharges: number;
+    oldestDueDate: string | null;
+    billingBlockFrom: string | null;
+  };
+  trustUnlock: {
+    active: number;
+    endsAt: string | null;
+    available: number;
+  };
+  suspension: {
+    active: number;
+    kind: 'customer_request' | 'provider' | null;
+    startsAt: string | null;
+    endsAt: string | null;
+    holdUUID?: string | null;
+    canEnd: number;
+  };
+  outage: {
+    active: number;
+    since: string | null;
+    subject: string | null;
+    message: string | null;
+  };
+  canOpenTicket: number;
+};
+
 const KNOWN_ISP_PORTAL_ERRORS: ReadonlyMap<string, string> = new Map([
   ['ISP portal suspension is disabled', 'internet.errors.portalSuspensionDisabled'],
   ['ISP portal suspension is not available', 'internet.errors.portalSuspensionNotAvailable'],

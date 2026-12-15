@@ -1,12 +1,17 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { of } from 'rxjs';
 import { TranslocoTestingModule } from '@jsverse/transloco';
 import en from '../../../../public/i18n/en-US.json';
 import { ApiError, ApiService } from '../../services/api.service';
 import { InternetPageComponent } from './internet-page.component';
+import { makeDiagnose } from './internet-diagnose.fixture';
+import { SupportTicketDialogComponent } from '../support/support-ticket-dialog.component';
 import {
+  type CustomerPortalIspDiagnose,
   type CustomerPortalIspInvoice,
   type CustomerPortalIspSubscription,
   type CustomerPortalIspSubscriptionDetail,
@@ -1131,5 +1136,246 @@ describe('InternetPageComponent', () => {
     );
     expect(ticketLink).toBeTruthy();
     expect(ticketLink?.getAttribute('href')).toContain('/support?new=1&subscription=sub-1');
+  });
+
+  describe('diagnose flow', () => {
+    function mockDiagnoseApi(
+      onDiagnose: () => Promise<{ data: CustomerPortalIspDiagnose }>,
+    ): void {
+      apiGet.mockImplementation((path: string) => {
+        if (path.endsWith('/diagnose')) return onDiagnose();
+        if (path.includes('/invoices')) {
+          return Promise.resolve({ data: { items: [], total: 0, limit: 12, offset: 0 } });
+        }
+        if (path.includes('/status')) return Promise.resolve({ data: { status: STATUS } });
+        if (path.includes('/notices')) return Promise.resolve({ data: { items: [] } });
+        return Promise.resolve({ data: { items: [SUBSCRIPTION] } });
+      });
+    }
+
+    async function openDiagnoseDialog(diag: CustomerPortalIspDiagnose) {
+      mockDiagnoseApi(() => Promise.resolve({ data: diag }));
+      const fixture = TestBed.createComponent(InternetPageComponent);
+      await fixture.componentInstance.load();
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      (el.querySelector('[data-testid="no-internet-btn"]') as HTMLButtonElement).click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      const dialogEl = el.querySelector('[data-testid="diagnose-dialog"]') as HTMLElement;
+      return { fixture, el, dialogEl };
+    }
+
+    function findDialogButton(dialogEl: HTMLElement, label: string): HTMLButtonElement | undefined {
+      return Array.from(dialogEl.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes(label),
+      ) as HTMLButtonElement | undefined;
+    }
+
+    it.each<{
+      name: string;
+      diag: CustomerPortalIspDiagnose;
+      expectedTexts: string[];
+      expectedButton?: string;
+      absentButton?: string;
+    }>([
+      {
+        name: 'normal',
+        diag: makeDiagnose({ outcome: 'normal' }),
+        expectedTexts: [
+          en['internet.diagnose.outcomes.normal.title'],
+          en['internet.diagnose.tips.checkCables'],
+        ],
+        expectedButton: en['internet.diagnose.actions.openTicketStillOffline'],
+      },
+      {
+        name: 'offline',
+        diag: makeDiagnose({
+          outcome: 'offline',
+          connection: { metricsAvailable: 1, isOnline: 0, lastObservedAt: '2026-12-15T08:00:00Z' },
+        }),
+        expectedTexts: [
+          en['internet.diagnose.outcomes.offline.title'],
+          en['internet.diagnose.tips.restartRouter'],
+        ],
+        expectedButton: en['internet.diagnose.actions.openTicket'],
+      },
+      {
+        name: 'payment_pending',
+        diag: makeDiagnose({
+          outcome: 'payment_pending',
+          payment: {
+            blocked: 1,
+            reduced: 0,
+            openCharges: 2,
+            overdueCharges: 1,
+            oldestDueDate: '2026-12-01',
+            billingBlockFrom: null,
+          },
+          trustUnlock: { active: 0, endsAt: null, available: 1 },
+        }),
+        expectedTexts: [en['internet.diagnose.outcomes.paymentPending.title'], '2'],
+        expectedButton: en['internet.trustUnlockAction'],
+      },
+      {
+        name: 'suspended customer_request',
+        diag: makeDiagnose({
+          outcome: 'suspended',
+          suspension: {
+            active: 1,
+            kind: 'customer_request',
+            startsAt: '2026-12-10T00:00:00Z',
+            endsAt: '2026-12-20T00:00:00Z',
+            holdUUID: 'hold-9',
+            canEnd: 1,
+          },
+        }),
+        expectedTexts: [en['internet.diagnose.outcomes.suspendedCustomer.title']],
+        expectedButton: en['internet.endSuspensionAction'],
+      },
+      {
+        name: 'suspended provider without ticket permission',
+        diag: makeDiagnose({
+          outcome: 'suspended',
+          suspension: { active: 1, kind: 'provider', startsAt: null, endsAt: null, canEnd: 0 },
+          canOpenTicket: 0,
+        }),
+        expectedTexts: [en['internet.diagnose.outcomes.suspendedProvider.title']],
+        absentButton: en['internet.diagnose.actions.openTicket'],
+      },
+      {
+        name: 'outage',
+        diag: makeDiagnose({
+          outcome: 'outage',
+          outage: {
+            active: 1,
+            since: '2026-12-15T06:00:00Z',
+            subject: 'Fiber cut in Centro',
+            message: '<b>Repair</b> in progress',
+          },
+        }),
+        expectedTexts: [
+          en['internet.diagnose.outcomes.outage.title'],
+          'Fiber cut in Centro',
+          '<b>Repair</b> in progress',
+        ],
+      },
+      {
+        name: 'cancelled',
+        diag: makeDiagnose({ outcome: 'cancelled', serviceState: 'cancelled' }),
+        expectedTexts: [en['internet.diagnose.outcomes.cancelled.title']],
+      },
+    ])('renders $name outcome', async ({ diag, expectedTexts, expectedButton, absentButton }) => {
+      const { dialogEl } = await openDiagnoseDialog(diag);
+
+      for (const text of expectedTexts) {
+        expect(dialogEl.textContent).toContain(text);
+      }
+      if (expectedButton) {
+        expect(findDialogButton(dialogEl, expectedButton)).toBeTruthy();
+      }
+      if (absentButton) {
+        expect(findDialogButton(dialogEl, absentButton)).toBeUndefined();
+      }
+      if (diag.outcome === 'outage') {
+        expect(dialogEl.querySelector('.outage-message b')).toBeNull();
+      }
+    });
+
+    it('retries diagnose after error and shows normal outcome', async () => {
+      let diagnoseCalls = 0;
+      mockDiagnoseApi(() => {
+        diagnoseCalls += 1;
+        if (diagnoseCalls === 1) {
+          return Promise.reject(new ApiError('Server error', 500));
+        }
+        return Promise.resolve({ data: makeDiagnose({ outcome: 'normal' }) });
+      });
+
+      const fixture = TestBed.createComponent(InternetPageComponent);
+      await fixture.componentInstance.load();
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      (el.querySelector('[data-testid="no-internet-btn"]') as HTMLButtonElement).click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      const dialogEl = el.querySelector('[data-testid="diagnose-dialog"]') as HTMLElement;
+      expect(dialogEl.textContent).toContain(en['internet.diagnose.error']);
+
+      findDialogButton(dialogEl, en['internet.diagnose.retry'])?.click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(dialogEl.textContent).toContain(en['internet.diagnose.outcomes.normal.title']);
+    });
+
+    it('opens prefilled support ticket dialog from offline outcome', async () => {
+      const dialog = TestBed.inject(MatDialog);
+      const openSpy = vi.spyOn(dialog, 'open').mockReturnValue({
+        afterClosed: () => of({ ticketUUID: 't-1', ticketID: 'SUP-001' }),
+      } as never);
+
+      const { dialogEl } = await openDiagnoseDialog(
+        makeDiagnose({
+          outcome: 'offline',
+          connection: { metricsAvailable: 1, isOnline: 0, lastObservedAt: '2026-12-15T08:00:00Z' },
+        }),
+      );
+
+      findDialogButton(dialogEl, en['internet.diagnose.actions.openTicket'])?.click();
+
+      expect(openSpy).toHaveBeenCalledWith(
+        SupportTicketDialogComponent,
+        expect.objectContaining({
+          data: {
+            preselectedSubscriptionUUID: 'sub-1',
+            initialSubject: en['internet.diagnose.ticketSubject'],
+            initialDescription: en['internet.diagnose.ticketDescription.offline'],
+          },
+        }),
+      );
+    });
+
+    it('triggers trust unlock action from payment_pending outcome', async () => {
+      const { fixture, dialogEl } = await openDiagnoseDialog(
+        makeDiagnose({
+          outcome: 'payment_pending',
+          trustUnlock: { active: 0, endsAt: null, available: 1 },
+        }),
+      );
+
+      findDialogButton(dialogEl, en['internet.trustUnlockAction'])?.click();
+      await fixture.whenStable();
+
+      expect(apiPost).toHaveBeenCalledWith(
+        'customer-portal/isp/subscriptions/sub-1/trust-unlock',
+        expect.any(Object),
+      );
+    });
+
+    it('opens end-suspension confirmation from suspended customer_request outcome', async () => {
+      const { fixture, dialogEl } = await openDiagnoseDialog(
+        makeDiagnose({
+          outcome: 'suspended',
+          suspension: {
+            active: 1,
+            kind: 'customer_request',
+            startsAt: '2026-12-10T00:00:00Z',
+            endsAt: '2026-12-20T00:00:00Z',
+            holdUUID: 'hold-9',
+            canEnd: 1,
+          },
+        }),
+      );
+
+      findDialogButton(dialogEl, en['internet.endSuspensionAction'])?.click();
+      fixture.detectChanges();
+
+      expect(fixture.componentInstance.endSuspensionTarget()?.suspension.holdUUID).toBe('hold-9');
+    });
   });
 });
