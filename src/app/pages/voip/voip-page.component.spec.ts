@@ -1,11 +1,23 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MAT_DIALOG_DATA, MatDialog, MatDialogRef } from '@angular/material/dialog';
+import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslocoTestingModule } from '@jsverse/transloco';
+import { of } from 'rxjs';
 import en from '../../../../public/i18n/en-US.json';
 import { ApiError, ApiService } from '../../services/api.service';
+import {
+  VoipDisplayNameDialogComponent,
+  VoipSipPasswordDialogComponent,
+  VoipVoicemailPinDialogComponent,
+} from './voip-extension-dialogs';
 import { VoipPageComponent } from './voip-page.component';
 
 describe('VoipPageComponent', () => {
   let apiGet: ReturnType<typeof vi.fn>;
+  let apiPost: ReturnType<typeof vi.fn>;
+  let apiPut: ReturnType<typeof vi.fn>;
+  let dialogOpen: ReturnType<typeof vi.fn>;
+  let snackOpen: ReturnType<typeof vi.fn>;
 
   type ApiResponse = { data: unknown };
   type ApiOverrides = Partial<
@@ -13,6 +25,20 @@ describe('VoipPageComponent', () => {
   >;
 
   const unavailable = () => new ApiError('Unavailable', 404, 'VOIP_PABX_PORTAL_UNAVAILABLE');
+
+  const baseExtension = (overrides: Record<string, unknown> = {}) => ({
+    VpeUUID: 'ext-1',
+    VpeExtension: '1000',
+    VpeName: 'Alice',
+    VpeKind: 'sip',
+    VpeStatus: 1,
+    VpeCallerIdExternal: '+5511999990001',
+    VpeCallerIdInternal: '1000',
+    VpeCallerIdName: 'Alice',
+    CanManage: 1,
+    VmEnabled: 1,
+    ...overrides,
+  });
 
   function mockApiGet(overrides: ApiOverrides = {}) {
     const responses: Record<string, ApiResponse | ApiError> = {
@@ -33,22 +59,13 @@ describe('VoipPageComponent', () => {
         },
       },
       extensions: {
-        data: {
-          items: [
-            {
-              VpeUUID: 'ext-1',
-              VpeExtension: '1000',
-              VpeName: 'Alice',
-              VpeKind: 'sip',
-              VpeStatus: 1,
-              VpeCallerIdExternal: '+5511999990001',
-              VpeCallerIdInternal: '1000',
-            },
-          ],
-        },
+        data: { items: [baseExtension()] },
       },
       cdrs: {
         data: {
+          total: 1,
+          limit: 25,
+          offset: 0,
           items: [
             {
               VcdUUID: 'cdr-1',
@@ -131,8 +148,22 @@ describe('VoipPageComponent', () => {
     return fixture;
   }
 
+  function queueDialogResults(...results: unknown[]) {
+    for (const result of results) {
+      dialogOpen.mockReturnValueOnce({ afterClosed: () => of(result) });
+    }
+  }
+
+  function cdrQuery(url: string): URLSearchParams {
+    return new URL(url, 'http://localhost').searchParams;
+  }
+
   beforeEach(() => {
     apiGet = vi.fn();
+    apiPost = vi.fn();
+    apiPut = vi.fn();
+    dialogOpen = vi.fn().mockReturnValue({ afterClosed: () => of(undefined) });
+    snackOpen = vi.fn();
 
     TestBed.configureTestingModule({
       imports: [
@@ -143,7 +174,11 @@ describe('VoipPageComponent', () => {
           preloadLangs: true,
         }),
       ],
-      providers: [{ provide: ApiService, useValue: { get: apiGet } }],
+      providers: [
+        { provide: ApiService, useValue: { get: apiGet, post: apiPost, put: apiPut } },
+        { provide: MatDialog, useValue: { open: dialogOpen } },
+        { provide: MatSnackBar, useValue: { open: snackOpen } },
+      ],
     });
   });
 
@@ -280,5 +315,195 @@ describe('VoipPageComponent', () => {
     await settle(fixture);
     expect(comp.activeTab()).toBe('extensions');
     expect(comp.cdrsForbidden()).toBe(true);
+  });
+
+  it('renders extension management actions only when CanManage is truthy and Voicemail PIN only when VmEnabled', async () => {
+    const fixture = await createFixture({
+      extensions: {
+        data: {
+          items: [
+            baseExtension({ VpeUUID: 'ext-1', CanManage: 1, VmEnabled: 0 }),
+            baseExtension({ VpeUUID: 'ext-2', VpeExtension: '1001', CanManage: 0, VmEnabled: 1 }),
+          ],
+        },
+      },
+    });
+
+    const rows = fixture.nativeElement.querySelectorAll('tbody tr');
+    expect(rows.length).toBe(2);
+    expect(rows[0].textContent).toContain('Generate SIP password');
+    expect(rows[0].textContent).not.toContain('Voicemail PIN');
+    expect(rows[0].textContent).toContain('Display name');
+    expect(rows[1].textContent).not.toContain('Generate SIP password');
+  });
+
+  it('resets SIP password after confirmation, shows it once, and clears it on close', async () => {
+    const fixture = await createFixture();
+    const comp = fixture.componentInstance;
+    apiPost.mockResolvedValueOnce({
+      data: { extensionUUID: 'ext-1', username: '1000@corp', password: 'SecretSipPassword123' },
+    });
+    queueDialogResults(true, undefined);
+
+    await comp.resetSipPassword(comp.extensions()[0]);
+
+    expect(apiPost).toHaveBeenCalledWith('customer-portal/voip/extensions/ext-1/password-reset', {});
+    expect(dialogOpen).toHaveBeenCalledTimes(2);
+    const secondCallConfig = dialogOpen.mock.calls[1][1] as { data: { username: string; password: string } };
+    expect(secondCallConfig.data.username).toBe('1000@corp');
+    expect(secondCallConfig.data.password).toBe('');
+    expect(snackOpen).toHaveBeenCalledWith('New SIP password generated.', 'OK', { duration: 6000 });
+  });
+
+  it('updates voicemail PIN and display name', async () => {
+    const fixture = await createFixture();
+    const comp = fixture.componentInstance;
+    apiPut.mockResolvedValueOnce({ data: baseExtension() });
+    queueDialogResults('2468');
+    await comp.setVoicemailPin(comp.extensions()[0]);
+
+    expect(apiPut).toHaveBeenCalledWith('customer-portal/voip/extensions/ext-1/voicemail-pin', { pin: '2468' });
+    expect(snackOpen).toHaveBeenCalledWith('Voicemail PIN updated.', 'OK', { duration: 6000 });
+
+    apiPut.mockResolvedValueOnce({ data: baseExtension({ VpeCallerIdName: 'Alice Support' }) });
+    queueDialogResults('Alice Support');
+    await comp.setDisplayName(comp.extensions()[0]);
+
+    expect(apiPut).toHaveBeenCalledWith('customer-portal/voip/extensions/ext-1/display-name', {
+      displayName: 'Alice Support',
+    });
+    expect(comp.extensions()[0].VpeCallerIdName).toBe('Alice Support');
+  });
+
+  it('shows unavailable toast and reloads extensions on 404 during extension action', async () => {
+    const fixture = await createFixture();
+    const comp = fixture.componentInstance;
+    apiPut.mockRejectedValueOnce(unavailable());
+    queueDialogResults('1234');
+    apiGet.mockClear();
+    mockApiGet();
+
+    await comp.setVoicemailPin(comp.extensions()[0]);
+    await settle(fixture);
+
+    expect(snackOpen).toHaveBeenCalledWith(
+      'This action is no longer available. The extensions list has been refreshed.',
+      'OK',
+      { duration: 6000 },
+    );
+    expect(apiGet).toHaveBeenCalledWith('customer-portal/voip/extensions?accountUUID=acc-1');
+  });
+
+  it('filters CDRs by period preset, validates custom range, and paginates', async () => {
+    const fixture = await createFixture();
+    const comp = fixture.componentInstance;
+    comp.setTab('cdrs');
+    await settle(fixture);
+
+    apiGet.mockClear();
+    mockApiGet({ cdrs: { data: { total: 40, limit: 25, offset: 0, items: [] } } });
+    comp.setCdrPeriod('today');
+    await settle(fixture);
+    const todayUrl = apiGet.mock.calls.find((c) => String(c[0]).includes('customer-portal/voip/cdrs'))?.[0] as string;
+    expect(todayUrl).toContain('limit=25');
+    expect(todayUrl).toContain('offset=0');
+    const todayQuery = cdrQuery(todayUrl);
+    const today = new Date();
+    expect(todayQuery.get('from')).toBe(
+      new Date(today.getFullYear(), today.getMonth(), today.getDate(), 0, 0, 0).toISOString(),
+    );
+    expect(todayQuery.get('to')).toBe(
+      new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1, 0, 0, 0).toISOString(),
+    );
+
+    comp.setCdrPeriod('custom');
+    comp.cdrCustomFrom.set('2026-12-10');
+    comp.cdrCustomTo.set('2026-12-01');
+    apiGet.mockClear();
+    comp.applyCustomCdrPeriod();
+    expect(comp.cdrFilterError()).toBe('voip.cdrFilterInvalidRange');
+    expect(apiGet).not.toHaveBeenCalled();
+
+    comp.cdrCustomFrom.set('2025-01-01');
+    comp.cdrCustomTo.set('2026-12-01');
+    comp.applyCustomCdrPeriod();
+    expect(comp.cdrFilterError()).toBe('voip.cdrFilterMaxRange');
+    expect(apiGet).not.toHaveBeenCalled();
+
+    comp.cdrCustomFrom.set('2026-12-01');
+    comp.cdrCustomTo.set('2026-12-10');
+    mockApiGet({ cdrs: { data: { total: 40, limit: 25, offset: 0, items: [] } } });
+    comp.applyCustomCdrPeriod();
+    await settle(fixture);
+    comp.pageCdrs(1);
+    await settle(fixture);
+    const pagedUrl = apiGet.mock.calls.at(-1)?.[0] as string;
+    const pagedQuery = cdrQuery(pagedUrl);
+    expect(pagedQuery.get('offset')).toBe('25');
+    expect(pagedQuery.get('from')).toBe(new Date(2026, 11, 1, 0, 0, 0).toISOString());
+    expect(pagedQuery.get('to')).toBe(new Date(2026, 11, 11, 0, 0, 0).toISOString());
+  });
+});
+
+describe('VoIP extension dialogs', () => {
+  function setupDialogTest<T>(component: new () => T, data: unknown) {
+    const close = vi.fn();
+    TestBed.configureTestingModule({
+      imports: [
+        component,
+        TranslocoTestingModule.forRoot({
+          langs: { 'en-US': en },
+          translocoConfig: { availableLangs: ['en-US'], defaultLang: 'en-US' },
+          preloadLangs: true,
+        }),
+      ],
+      providers: [
+        { provide: MAT_DIALOG_DATA, useValue: data },
+        { provide: MatDialogRef, useValue: { close } },
+      ],
+    });
+    const fixture = TestBed.createComponent(component);
+    fixture.detectChanges();
+    return { fixture, close };
+  }
+
+  it('clears SIP password on close', () => {
+    const data = { username: '1000', password: 'OneTimePassword99' };
+    const { fixture, close } = setupDialogTest(VoipSipPasswordDialogComponent, data);
+    expect(fixture.componentInstance.password()).toBe('OneTimePassword99');
+    fixture.componentInstance.close();
+    expect(fixture.componentInstance.password()).toBe('');
+    expect(data.password).toBe('');
+    expect(close).toHaveBeenCalled();
+  });
+
+  it('validates voicemail PIN (4-8 digits)', () => {
+    const { fixture, close } = setupDialogTest(VoipVoicemailPinDialogComponent, { extension: '1000' });
+    fixture.componentInstance.pin.set('12a');
+    fixture.componentInstance.submit();
+    expect(fixture.componentInstance.error()).toBe(true);
+    expect(close).not.toHaveBeenCalled();
+
+    fixture.componentInstance.pin.set('123456');
+    fixture.componentInstance.submit();
+    expect(fixture.componentInstance.error()).toBe(false);
+    expect(close).toHaveBeenCalledWith('123456');
+  });
+
+  it('prefills and validates display name (1-60 chars)', () => {
+    const { fixture, close } = setupDialogTest(VoipDisplayNameDialogComponent, {
+      extension: '1000',
+      currentName: 'Alice',
+    });
+    expect(fixture.componentInstance.displayName()).toBe('Alice');
+
+    fixture.componentInstance.displayName.set('   ');
+    fixture.componentInstance.submit();
+    expect(fixture.componentInstance.error()).toBe(true);
+    expect(close).not.toHaveBeenCalled();
+
+    fixture.componentInstance.displayName.set('  Alice Desk  ');
+    fixture.componentInstance.submit();
+    expect(close).toHaveBeenCalledWith('Alice Desk');
   });
 });
