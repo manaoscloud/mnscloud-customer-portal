@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -56,6 +56,21 @@ type SubscriptionInvoicesState = {
   error: string | null;
   items: CustomerPortalIspInvoice[];
   total: number;
+};
+
+type DiagnoseMetaLine = {
+  key: string;
+  params: Record<string, string | number>;
+};
+
+type DiagnoseOutcomeView = {
+  titleKey: string;
+  descriptionKey: string | null;
+  descriptionParams?: Record<string, string | number>;
+  metaLines: DiagnoseMetaLine[];
+  suspensionPeriod: { startsAt: string | null; endsAt: string | null } | null;
+  outageBox: { subject: string | null; message: string | null } | null;
+  showTips: boolean;
 };
 
 @Component({
@@ -820,120 +835,43 @@ type SubscriptionInvoicesState = {
                 </button>
               </div>
             } @else if (diagnoseResult(); as diag) {
-              <div class="diagnose-outcome" [attr.data-outcome]="diag.outcome">
-                @switch (diag.outcome) {
-                  @case ('normal') {
-                    <h4>{{ 'internet.diagnose.outcomes.normal.title' | transloco }}</h4>
-                    @if (diag.connection.metricsAvailable === 1) {
-                      <p>{{ 'internet.diagnose.outcomes.normal.online' | transloco }}</p>
-                      @if (diag.connection.lastObservedAt) {
-                        <p class="meta-line">
-                          {{
-                            'internet.diagnose.lastObservedAt'
-                              | transloco: { date: formatDateTime(diag.connection.lastObservedAt) }
-                          }}
-                        </p>
-                      }
-                    } @else {
-                      <p>{{ 'internet.diagnose.outcomes.normal.notMeasured' | transloco }}</p>
-                    }
-                    <div class="diagnose-tips">
-                      <strong>{{ 'internet.diagnose.tipsTitle' | transloco }}</strong>
-                      <ul>
-                        <li>{{ 'internet.diagnose.tips.checkCables' | transloco }}</li>
-                        <li>{{ 'internet.diagnose.tips.restartRouter' | transloco }}</li>
-                      </ul>
-                    </div>
+              @if (diagnoseView(); as view) {
+                <div class="diagnose-outcome" [attr.data-outcome]="diag.outcome">
+                  <h4>{{ view.titleKey | transloco }}</h4>
+                  @if (view.descriptionKey; as descKey) {
+                    <p>{{ descKey | transloco: view.descriptionParams }}</p>
                   }
-                  @case ('offline') {
-                    <h4>{{ 'internet.diagnose.outcomes.offline.title' | transloco }}</h4>
-                    <p>{{ 'internet.diagnose.outcomes.offline.description' | transloco }}</p>
-                    @if (diag.connection.lastObservedAt) {
-                      <p class="meta-line">
-                        {{
-                          'internet.diagnose.lastObservedAt'
-                            | transloco: { date: formatDateTime(diag.connection.lastObservedAt) }
-                        }}
-                      </p>
-                    }
-                    <div class="diagnose-tips">
-                      <strong>{{ 'internet.diagnose.tipsTitle' | transloco }}</strong>
-                      <ul>
-                        <li>{{ 'internet.diagnose.tips.checkCables' | transloco }}</li>
-                        <li>{{ 'internet.diagnose.tips.restartRouter' | transloco }}</li>
-                      </ul>
-                    </div>
+                  @for (line of view.metaLines; track line.key) {
+                    <p class="meta-line">{{ line.key | transloco: line.params }}</p>
                   }
-                  @case ('payment_pending') {
-                    <h4>{{ 'internet.diagnose.outcomes.paymentPending.title' | transloco }}</h4>
-                    <p>
-                      {{
-                        'internet.diagnose.outcomes.paymentPending.summary'
-                          | transloco
-                            : {
-                                open: diag.payment.openCharges,
-                                overdue: diag.payment.overdueCharges
-                              }
-                      }}
+                  @if (view.suspensionPeriod; as period) {
+                    <p class="meta-line">
+                      {{ 'internet.suspensionPeriod' | transloco }}:
+                      {{ formatDate(period.startsAt) }} –
+                      {{ formatDate(period.endsAt) }}
                     </p>
-                    @if (diag.payment.oldestDueDate) {
-                      <p class="meta-line">
-                        {{
-                          'internet.diagnose.outcomes.paymentPending.oldestDue'
-                            | transloco: { date: formatDate(diag.payment.oldestDueDate) }
-                        }}
-                      </p>
-                    }
-                    @if (diag.trustUnlock.active === 1 && diag.trustUnlock.endsAt) {
-                      <p class="meta-line">
-                        {{
-                          'internet.diagnose.outcomes.paymentPending.trustUnlockActive'
-                            | transloco: { date: formatDateTime(diag.trustUnlock.endsAt) }
-                        }}
-                      </p>
-                    }
                   }
-                  @case ('suspended') {
-                    @if (diag.suspension.kind === 'customer_request') {
-                      <h4>{{ 'internet.diagnose.outcomes.suspendedCustomer.title' | transloco }}</h4>
-                      <p>{{ 'internet.diagnose.outcomes.suspendedCustomer.description' | transloco }}</p>
-                      @if (diag.suspension.startsAt || diag.suspension.endsAt) {
-                        <p class="meta-line">
-                          {{ 'internet.suspensionPeriod' | transloco }}:
-                          {{ formatDate(diag.suspension.startsAt) }} –
-                          {{ formatDate(diag.suspension.endsAt) }}
-                        </p>
-                      }
-                    } @else {
-                      <h4>{{ 'internet.diagnose.outcomes.suspendedProvider.title' | transloco }}</h4>
-                      <p>{{ 'internet.diagnose.outcomes.suspendedProvider.description' | transloco }}</p>
-                    }
-                  }
-                  @case ('outage') {
-                    <h4>{{ 'internet.diagnose.outcomes.outage.title' | transloco }}</h4>
-                    @if (diag.outage.since) {
-                      <p class="meta-line">
-                        {{
-                          'internet.diagnose.outcomes.outage.since'
-                            | transloco: { date: formatDateTime(diag.outage.since) }
-                        }}
-                      </p>
-                    }
+                  @if (view.outageBox; as outage) {
                     <div class="diagnose-outage-box">
-                      @if (diag.outage.subject) {
-                        <strong>{{ diag.outage.subject }}</strong>
+                      @if (outage.subject) {
+                        <strong>{{ outage.subject }}</strong>
                       }
-                      @if (diag.outage.message) {
-                        <p class="outage-message">{{ diag.outage.message }}</p>
+                      @if (outage.message) {
+                        <p class="outage-message">{{ outage.message }}</p>
                       }
                     </div>
                   }
-                  @case ('cancelled') {
-                    <h4>{{ 'internet.diagnose.outcomes.cancelled.title' | transloco }}</h4>
-                    <p>{{ 'internet.diagnose.outcomes.cancelled.description' | transloco }}</p>
+                  @if (view.showTips) {
+                    <div class="diagnose-tips">
+                      <strong>{{ 'internet.diagnose.tipsTitle' | transloco }}</strong>
+                      <ul>
+                        <li>{{ 'internet.diagnose.tips.checkCables' | transloco }}</li>
+                        <li>{{ 'internet.diagnose.tips.restartRouter' | transloco }}</li>
+                      </ul>
+                    </div>
                   }
-                }
-              </div>
+                </div>
+              }
 
               <div class="modal-actions diagnose-actions">
                 <button matButton="outlined" type="button" (click)="closeDialogs()">
@@ -1725,6 +1663,10 @@ export class InternetPageComponent {
 
   readonly diagnoseTarget = signal<CustomerPortalIspSubscription | null>(null);
   readonly diagnoseResult = signal<CustomerPortalIspDiagnose | null>(null);
+  readonly diagnoseView = computed<DiagnoseOutcomeView | null>(() => {
+    const diag = this.diagnoseResult();
+    return diag ? this.buildDiagnoseOutcomeView(diag) : null;
+  });
   readonly diagnosing = signal(false);
   readonly diagnoseError = signal<string | null>(null);
 
@@ -2020,12 +1962,106 @@ export class InternetPageComponent {
     });
   }
 
+  private buildDiagnoseOutcomeView(diag: CustomerPortalIspDiagnose): DiagnoseOutcomeView {
+    const view: DiagnoseOutcomeView = {
+      titleKey: '',
+      descriptionKey: null,
+      metaLines: [],
+      suspensionPeriod: null,
+      outageBox: null,
+      showTips: false,
+    };
+
+    const appendLastObserved = () => {
+      if (diag.connection.lastObservedAt) {
+        view.metaLines.push({
+          key: 'internet.diagnose.lastObservedAt',
+          params: { date: this.formatDateTime(diag.connection.lastObservedAt) },
+        });
+      }
+    };
+
+    switch (diag.outcome) {
+      case 'normal':
+        view.titleKey = 'internet.diagnose.outcomes.normal.title';
+        if (diag.connection.metricsAvailable === 1) {
+          view.descriptionKey = 'internet.diagnose.outcomes.normal.online';
+          appendLastObserved();
+        } else {
+          view.descriptionKey = 'internet.diagnose.outcomes.normal.notMeasured';
+        }
+        view.showTips = true;
+        return view;
+
+      case 'offline':
+        view.titleKey = 'internet.diagnose.outcomes.offline.title';
+        view.descriptionKey = 'internet.diagnose.outcomes.offline.description';
+        appendLastObserved();
+        view.showTips = true;
+        return view;
+
+      case 'payment_pending':
+        view.titleKey = 'internet.diagnose.outcomes.paymentPending.title';
+        view.descriptionKey = 'internet.diagnose.outcomes.paymentPending.summary';
+        view.descriptionParams = {
+          open: diag.payment.openCharges,
+          overdue: diag.payment.overdueCharges,
+        };
+        if (diag.payment.oldestDueDate) {
+          view.metaLines.push({
+            key: 'internet.diagnose.outcomes.paymentPending.oldestDue',
+            params: { date: this.formatDate(diag.payment.oldestDueDate) },
+          });
+        }
+        if (diag.trustUnlock.active === 1 && diag.trustUnlock.endsAt) {
+          view.metaLines.push({
+            key: 'internet.diagnose.outcomes.paymentPending.trustUnlockActive',
+            params: { date: this.formatDateTime(diag.trustUnlock.endsAt) },
+          });
+        }
+        return view;
+
+      case 'suspended':
+        if (diag.suspension.kind === 'customer_request') {
+          view.titleKey = 'internet.diagnose.outcomes.suspendedCustomer.title';
+          view.descriptionKey = 'internet.diagnose.outcomes.suspendedCustomer.description';
+          if (diag.suspension.startsAt || diag.suspension.endsAt) {
+            view.suspensionPeriod = {
+              startsAt: diag.suspension.startsAt,
+              endsAt: diag.suspension.endsAt,
+            };
+          }
+        } else {
+          view.titleKey = 'internet.diagnose.outcomes.suspendedProvider.title';
+          view.descriptionKey = 'internet.diagnose.outcomes.suspendedProvider.description';
+        }
+        return view;
+
+      case 'outage':
+        view.titleKey = 'internet.diagnose.outcomes.outage.title';
+        if (diag.outage.since) {
+          view.metaLines.push({
+            key: 'internet.diagnose.outcomes.outage.since',
+            params: { date: this.formatDateTime(diag.outage.since) },
+          });
+        }
+        view.outageBox = {
+          subject: diag.outage.subject,
+          message: diag.outage.message,
+        };
+        return view;
+
+      case 'cancelled':
+        view.titleKey = 'internet.diagnose.outcomes.cancelled.title';
+        view.descriptionKey = 'internet.diagnose.outcomes.cancelled.description';
+        return view;
+    }
+  }
+
   private buildDiagnoseTicketDescription(diag: CustomerPortalIspDiagnose): string {
     switch (diag.outcome) {
       case 'normal':
         return this.i18n.t('internet.diagnose.ticketDescription.normal');
-      case 'offline':
-        return this.i18n.t('internet.diagnose.ticketDescription.offline');
       case 'suspended':
         return this.i18n.t('internet.diagnose.ticketDescription.suspendedProvider');
       default:
