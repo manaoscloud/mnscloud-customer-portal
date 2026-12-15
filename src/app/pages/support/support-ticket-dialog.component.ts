@@ -17,6 +17,8 @@ import {
 
 export interface SupportTicketDialogData {
   preselectedSubscriptionUUID?: string | null;
+  initialSubject?: string | null;
+  initialDescription?: string | null;
 }
 
 @Component({
@@ -154,8 +156,8 @@ export class SupportTicketDialogComponent implements OnInit {
 
   typeUUID = '';
   subscriptionUUID = '';
-  subject = '';
-  description = '';
+  subject = this.data?.initialSubject?.trim() ?? '';
+  description = this.data?.initialDescription?.trim() ?? '';
 
   ngOnInit(): void {
     void this.loadOptions();
