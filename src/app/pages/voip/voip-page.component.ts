@@ -1,11 +1,20 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
+import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
+import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslocoPipe } from '@jsverse/transloco';
+import { PortalI18nService } from '../../core/i18n/portal-i18n.service';
 import { ApiError, ApiService } from '../../services/api.service';
 import type { ApiEnvelope } from '../../models/session.model';
+import {
+  VoipConfirmResetPasswordDialogComponent,
+  VoipDisplayNameDialogComponent,
+  VoipSipPasswordDialogComponent,
+  VoipVoicemailPinDialogComponent,
+} from './voip-extension-dialogs';
 
 export type VoipAccount = {
   VpaUUID: string;
@@ -26,6 +35,9 @@ export type VoipExtension = {
   VpeStatus: number;
   VpeCallerIdExternal: string | null;
   VpeCallerIdInternal: string | null;
+  VpeCallerIdName?: string | null;
+  CanManage?: boolean | number;
+  VmEnabled?: boolean | number;
 };
 
 export type VoipCdr = {
@@ -77,6 +89,9 @@ type ExtensionsResponse = {
 
 type CdrsResponse = {
   items: VoipCdr[];
+  total?: number;
+  limit?: number;
+  offset?: number;
 };
 
 type NumbersResponse = {
@@ -87,8 +102,20 @@ type PortabilityOrdersResponse = {
   items: VoipPortalPortabilityOrder[];
 };
 
-type Tab = 'extensions' | 'cdrs' | 'numbers' | 'portability';
+type SipPasswordResetResponse = {
+  extensionUUID?: string;
+  ExtensionUUID?: string;
+  username?: string;
+  Username?: string;
+  password?: string;
+  Password?: string;
+};
 
+type Tab = 'extensions' | 'cdrs' | 'numbers' | 'portability';
+export type CdrPeriodPreset = 'today' | '7d' | '30d' | 'custom';
+
+const CDR_PAGE_LIMIT = 25;
+const MAX_CDR_RANGE_DAYS = 366;
 const ROUTE_TYPE_KEYS = new Set(['extension', 'ivr', 'queue', 'group', 'custom']);
 const PORTABILITY_STATUS_KEYS = new Set([
   'requested',
@@ -105,6 +132,35 @@ function isUnavailableError(err: unknown): boolean {
     (typeof err === 'object' && err !== null && 'status' in err &&
       ((err as { status: unknown }).status === 404 || (err as { status: unknown }).status === 403))
   );
+}
+
+function formatLocalDate(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function addLocalDays(date: Date, deltaDays: number): Date {
+  const copy = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  copy.setDate(copy.getDate() + deltaDays);
+  return copy;
+}
+
+function localCdrRange(fromDate: Date, toDate: Date): { from: string; to: string } {
+  const from = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate(), 0, 0, 0);
+  const to = new Date(toDate.getFullYear(), toDate.getMonth(), toDate.getDate() + 1, 0, 0, 0);
+  return { from: from.toISOString(), to: to.toISOString() };
+}
+
+function parseIsoDateOnly(value: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const [y, m, d] = value.split('-').map(Number);
+  const parsed = new Date(y, m - 1, d);
+  if (parsed.getFullYear() !== y || parsed.getMonth() !== m - 1 || parsed.getDate() !== d) {
+    return null;
+  }
+  return parsed;
 }
 
 @Component({
@@ -234,20 +290,67 @@ function isUnavailableError(err: unknown): boolean {
                       <th>{{ 'voip.extensionCallerId' | transloco }}</th>
                       <th>{{ 'voip.extensionKind' | transloco }}</th>
                       <th>{{ 'voip.extensionStatus' | transloco }}</th>
+                      @if (hasManageableExtensions()) {
+                        <th>{{ 'voip.extensionActions' | transloco }}</th>
+                      }
                     </tr>
                   </thead>
                   <tbody>
                     @for (ext of extensions(); track ext.VpeUUID) {
                       <tr>
-                        <td><strong>{{ ext.VpeExtension }}</strong></td>
-                        <td>{{ ext.VpeName }}</td>
-                        <td>{{ ext.VpeCallerIdExternal || ext.VpeCallerIdInternal || '—' }}</td>
-                        <td><span class="badge">{{ ext.VpeKind }}</span></td>
-                        <td>
+                        <td [attr.data-label]="'voip.extensionNumber' | transloco">
+                          <strong>{{ ext.VpeExtension }}</strong>
+                        </td>
+                        <td [attr.data-label]="'voip.extensionName' | transloco">
+                          {{ ext.VpeCallerIdName || ext.VpeName }}
+                        </td>
+                        <td [attr.data-label]="'voip.extensionCallerId' | transloco">
+                          {{ ext.VpeCallerIdExternal || ext.VpeCallerIdInternal || '—' }}
+                        </td>
+                        <td [attr.data-label]="'voip.extensionKind' | transloco">
+                          <span class="badge">{{ ext.VpeKind }}</span>
+                        </td>
+                        <td [attr.data-label]="'voip.extensionStatus' | transloco">
                           <span class="badge" [class.badge-active]="ext.VpeStatus === 1">
                             {{ ext.VpeStatus === 1 ? ('voip.active' | transloco) : ('voip.inactive' | transloco) }}
                           </span>
                         </td>
+                        @if (hasManageableExtensions()) {
+                          <td class="actions-cell" [attr.data-label]="'voip.extensionActions' | transloco">
+                            @if (canManageExtension(ext)) {
+                              <div class="ext-actions">
+                                <button
+                                  matButton
+                                  type="button"
+                                  [disabled]="busyExtensionUuid() === ext.VpeUUID"
+                                  (click)="resetSipPassword(ext)"
+                                >
+                                  {{ 'voip.actions.resetPassword' | transloco }}
+                                </button>
+                                @if (hasVoicemail(ext)) {
+                                  <button
+                                    matButton
+                                    type="button"
+                                    [disabled]="busyExtensionUuid() === ext.VpeUUID"
+                                    (click)="setVoicemailPin(ext)"
+                                  >
+                                    {{ 'voip.actions.voicemailPin' | transloco }}
+                                  </button>
+                                }
+                                <button
+                                  matButton
+                                  type="button"
+                                  [disabled]="busyExtensionUuid() === ext.VpeUUID"
+                                  (click)="setDisplayName(ext)"
+                                >
+                                  {{ 'voip.actions.displayName' | transloco }}
+                                </button>
+                              </div>
+                            } @else {
+                              <span class="muted">—</span>
+                            }
+                          </td>
+                        }
                       </tr>
                     }
                   </tbody>
@@ -257,6 +360,73 @@ function isUnavailableError(err: unknown): boolean {
           }
 
           @if (activeTab() === 'cdrs' && selectedAccount() && !cdrsForbidden()) {
+            <div class="cdr-filters card">
+              <div class="cdr-presets" role="group" [attr.aria-label]="'voip.cdrPeriodLabel' | transloco">
+                <button
+                  matButton
+                  type="button"
+                  [class.active-tab]="cdrPeriod() === 'today'"
+                  [attr.aria-pressed]="cdrPeriod() === 'today'"
+                  (click)="setCdrPeriod('today')"
+                >
+                  {{ 'voip.cdrPeriodToday' | transloco }}
+                </button>
+                <button
+                  matButton
+                  type="button"
+                  [class.active-tab]="cdrPeriod() === '7d'"
+                  [attr.aria-pressed]="cdrPeriod() === '7d'"
+                  (click)="setCdrPeriod('7d')"
+                >
+                  {{ 'voip.cdrPeriod7d' | transloco }}
+                </button>
+                <button
+                  matButton
+                  type="button"
+                  [class.active-tab]="cdrPeriod() === '30d'"
+                  [attr.aria-pressed]="cdrPeriod() === '30d'"
+                  (click)="setCdrPeriod('30d')"
+                >
+                  {{ 'voip.cdrPeriod30d' | transloco }}
+                </button>
+                <button
+                  matButton
+                  type="button"
+                  [class.active-tab]="cdrPeriod() === 'custom'"
+                  [attr.aria-pressed]="cdrPeriod() === 'custom'"
+                  (click)="setCdrPeriod('custom')"
+                >
+                  {{ 'voip.cdrPeriodCustom' | transloco }}
+                </button>
+              </div>
+              @if (cdrPeriod() === 'custom') {
+                <div class="cdr-custom-dates">
+                  <label>
+                    <span>{{ 'voip.cdrFrom' | transloco }}</span>
+                    <input
+                      type="date"
+                      [value]="cdrCustomFrom()"
+                      (input)="onCustomDateInput('from', $event)"
+                    />
+                  </label>
+                  <label>
+                    <span>{{ 'voip.cdrTo' | transloco }}</span>
+                    <input
+                      type="date"
+                      [value]="cdrCustomTo()"
+                      (input)="onCustomDateInput('to', $event)"
+                    />
+                  </label>
+                  <button matButton="filled" type="button" (click)="applyCustomCdrPeriod()">
+                    {{ 'voip.cdrApply' | transloco }}
+                  </button>
+                </div>
+              }
+              @if (cdrFilterError(); as filterError) {
+                <p class="filter-error" role="alert">{{ filterError | transloco }}</p>
+              }
+            </div>
+
             @if (loadingCdrs()) {
               <p role="status">{{ 'voip.loadingCdrs' | transloco }}</p>
             } @else if (cdrs().length === 0) {
@@ -277,12 +447,14 @@ function isUnavailableError(err: unknown): boolean {
                   <tbody>
                     @for (cdr of cdrs(); track cdr.VcdUUID) {
                       <tr>
-                        <td>{{ cdr.VcdStartTime | date: 'short' }}</td>
-                        <td>{{ cdr.VcdSource }}</td>
-                        <td>{{ cdr.VcdDestination }}</td>
-                        <td><span class="badge">{{ cdr.VcdDirection }}</span></td>
-                        <td>{{ cdr.VcdBillsec }}s</td>
-                        <td>
+                        <td [attr.data-label]="'voip.cdrDate' | transloco">{{ cdr.VcdStartTime | date: 'short' }}</td>
+                        <td [attr.data-label]="'voip.cdrSource' | transloco">{{ cdr.VcdSource }}</td>
+                        <td [attr.data-label]="'voip.cdrDestination' | transloco">{{ cdr.VcdDestination }}</td>
+                        <td [attr.data-label]="'voip.cdrDirection' | transloco">
+                          <span class="badge">{{ cdr.VcdDirection }}</span>
+                        </td>
+                        <td [attr.data-label]="'voip.cdrDuration' | transloco">{{ cdr.VcdBillsec }}s</td>
+                        <td [attr.data-label]="'voip.cdrDisposition' | transloco">
                           <span class="badge" [class.badge-active]="cdr.VcdDisposition === 'ANSWERED'">
                             {{ cdr.VcdDisposition }}
                           </span>
@@ -291,6 +463,32 @@ function isUnavailableError(err: unknown): boolean {
                     }
                   </tbody>
                 </table>
+              </div>
+              <div class="pagination-bar">
+                <span class="muted">
+                  {{ cdrOffset() + 1 }}–{{ cdrOffset() + cdrs().length }}
+                  @if (cdrTotal() !== null) {
+                    / {{ cdrTotal() }}
+                  }
+                </span>
+                <div class="pagination-buttons">
+                  <button
+                    matButton
+                    type="button"
+                    [disabled]="loadingCdrs() || cdrOffset() === 0"
+                    (click)="pageCdrs(-1)"
+                  >
+                    {{ 'voip.cdrPrevious' | transloco }}
+                  </button>
+                  <button
+                    matButton
+                    type="button"
+                    [disabled]="loadingCdrs() || !hasNextCdrs()"
+                    (click)="pageCdrs(1)"
+                  >
+                    {{ 'voip.cdrNext' | transloco }}
+                  </button>
+                </div>
               </div>
             }
           }
@@ -315,8 +513,8 @@ function isUnavailableError(err: unknown): boolean {
                   <tbody>
                     @for (num of numbers(); track num.VddUUID) {
                       <tr>
-                        <td><strong>{{ num.VddNumber }}</strong></td>
-                        <td>
+                        <td [attr.data-label]="'voip.numberColumn' | transloco"><strong>{{ num.VddNumber }}</strong></td>
+                        <td [attr.data-label]="'voip.numberStatus' | transloco">
                           <span
                             class="badge"
                             [class.badge-active]="num.Available === 1"
@@ -325,7 +523,7 @@ function isUnavailableError(err: unknown): boolean {
                             {{ num.Available === 1 ? ('voip.active' | transloco) : ('voip.suspended' | transloco) }}
                           </span>
                         </td>
-                        <td>
+                        <td [attr.data-label]="'voip.numberRingsAt' | transloco">
                           @if (hasDestination(num)) {
                             <span>
                               @if (num.AccountName) {
@@ -375,8 +573,8 @@ function isUnavailableError(err: unknown): boolean {
                   <tbody>
                     @for (order of portabilityOrders(); track order.VpoUUID) {
                       <tr>
-                        <td><strong>{{ order.VpoID }}</strong></td>
-                        <td>
+                        <td [attr.data-label]="'voip.portabilityId' | transloco"><strong>{{ order.VpoID }}</strong></td>
+                        <td [attr.data-label]="'voip.portabilityDirection' | transloco">
                           <span class="badge">
                             @if (portabilityDirectionKey(order.VpoDirection); as dirKey) {
                               {{ dirKey | transloco }}
@@ -385,7 +583,7 @@ function isUnavailableError(err: unknown): boolean {
                             }
                           </span>
                         </td>
-                        <td>
+                        <td [attr.data-label]="'voip.portabilityStatus' | transloco">
                           <span class="badge" [class.badge-active]="isPortabilityCompleted(order.VpoStatus)">
                             @if (portabilityStatusKey(order.VpoStatus); as statusKey) {
                               {{ statusKey | transloco }}
@@ -394,8 +592,10 @@ function isUnavailableError(err: unknown): boolean {
                             }
                           </span>
                         </td>
-                        <td>{{ order.VpoRequestedAt ? (order.VpoRequestedAt | date: 'short') : '—' }}</td>
-                        <td>
+                        <td [attr.data-label]="'voip.portabilityRequestedAt' | transloco">
+                          {{ order.VpoRequestedAt ? (order.VpoRequestedAt | date: 'short') : '—' }}
+                        </td>
+                        <td [attr.data-label]="'voip.portabilityWindow' | transloco">
                           @if (order.VpoScheduledWindowStartAt || order.VpoScheduledWindowEndAt) {
                             {{ order.VpoScheduledWindowStartAt ? (order.VpoScheduledWindowStartAt | date: 'short') : '—' }}
                             @if (order.VpoScheduledWindowEndAt) {
@@ -405,7 +605,7 @@ function isUnavailableError(err: unknown): boolean {
                             —
                           }
                         </td>
-                        <td>
+                        <td [attr.data-label]="'voip.portabilityNumbers' | transloco">
                           @if (order.Numbers.length > 0) {
                             <div class="portability-numbers">
                               @for (item of order.Numbers; track item.VpiNumber) {
@@ -515,10 +715,67 @@ function isUnavailableError(err: unknown): boolean {
     }
     .tabs {
       display: flex;
+      flex-wrap: wrap;
       gap: 8px;
     }
     .active-tab {
       background-color: var(--surface-container-high, rgba(0, 0, 0, 0.08));
+    }
+    .ext-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .cdr-filters {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 16px;
+      margin-bottom: 16px;
+    }
+    .cdr-presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .cdr-custom-dates {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 12px;
+    }
+    .cdr-custom-dates label {
+      display: grid;
+      gap: 4px;
+      font-size: 0.85rem;
+      color: var(--muted, #666);
+    }
+    .cdr-custom-dates input[type='date'] {
+      padding: 6px 10px;
+      border: 1px solid var(--border, #ccc);
+      border-radius: 6px;
+      background: var(--surface, #fff);
+      color: inherit;
+      font: inherit;
+    }
+    .filter-error {
+      width: 100%;
+      margin: 0;
+      color: var(--danger, #b42318);
+      font-size: 0.9rem;
+    }
+    .pagination-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .pagination-buttons {
+      display: flex;
+      gap: 8px;
     }
     .table-container {
       overflow-x: auto;
@@ -537,17 +794,87 @@ function isUnavailableError(err: unknown): boolean {
       font-weight: 600;
       background: var(--surface-container-low, rgba(0, 0, 0, 0.02));
     }
+    @media (max-width: 600px) {
+      .details-header {
+        align-items: flex-start;
+      }
+      .tabs, .cdr-presets, .cdr-custom-dates {
+        width: 100%;
+      }
+      .cdr-custom-dates label, .cdr-custom-dates input[type='date'], .cdr-custom-dates button {
+        width: 100%;
+      }
+      .table-container.card {
+        background: transparent;
+        border: none;
+        box-shadow: none;
+        overflow: visible;
+      }
+      .data-table thead {
+        display: none;
+      }
+      .data-table, .data-table tbody, .data-table tr, .data-table td {
+        display: block;
+        width: 100%;
+      }
+      .data-table tr {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        box-shadow: var(--shadow);
+        padding: 12px 14px;
+        margin-bottom: 12px;
+      }
+      .data-table td {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        padding: 8px 0;
+        text-align: right;
+        border-bottom: 1px solid var(--outline-variant, rgba(0, 0, 0, 0.06));
+      }
+      .data-table td:last-child {
+        border-bottom: none;
+      }
+      .data-table td::before {
+        content: attr(data-label);
+        font-weight: 600;
+        color: var(--muted, #666);
+        text-align: left;
+        flex-shrink: 0;
+      }
+      .ext-actions {
+        justify-content: flex-end;
+      }
+    }
   `],
 })
 export class VoipPageComponent {
   private readonly api = inject(ApiService);
+  private readonly dialog = inject(MatDialog);
+  private readonly snackBar = inject(MatSnackBar);
+  private readonly i18n = inject(PortalI18nService);
 
   readonly accounts = signal<VoipAccount[]>([]);
   readonly selectedAccount = signal<VoipAccount | null>(null);
   readonly activeTab = signal<Tab>('extensions');
 
   readonly extensions = signal<VoipExtension[]>([]);
+  readonly hasManageableExtensions = computed(() =>
+    this.extensions().some((ext) => this.canManageExtension(ext))
+  );
+  readonly busyExtensionUuid = signal<string | null>(null);
+
   readonly cdrs = signal<VoipCdr[]>([]);
+  readonly cdrPeriod = signal<CdrPeriodPreset>('30d');
+  readonly cdrCustomFrom = signal(formatLocalDate(addLocalDays(new Date(), -29)));
+  readonly cdrCustomTo = signal(formatLocalDate(new Date()));
+  readonly cdrFilterError = signal<string | null>(null);
+  readonly cdrOffset = signal(0);
+  readonly cdrTotal = signal<number | null>(null);
+  readonly cdrLimit = CDR_PAGE_LIMIT;
+
   readonly numbers = signal<VoipPortalNumber[]>([]);
   readonly portabilityOrders = signal<VoipPortalPortabilityOrder[]>([]);
 
@@ -604,9 +931,11 @@ export class VoipPageComponent {
   async selectAccount(account: VoipAccount) {
     this.selectedAccount.set(account);
     this.cdrsForbidden.set(false);
+    this.cdrOffset.set(0);
+    this.cdrTotal.set(null);
     await Promise.all([
       this.loadExtensions(account.VpaUUID),
-      this.loadCdrs(account.VpaUUID),
+      this.loadCdrs(account.VpaUUID, 0),
     ]);
   }
 
@@ -652,7 +981,7 @@ export class VoipPageComponent {
     if (this.activeTab() === 'extensions') {
       await this.loadExtensions(accountUUID);
     } else if (this.activeTab() === 'cdrs') {
-      await this.loadCdrs(accountUUID);
+      await this.loadCdrs(accountUUID, this.cdrOffset());
     }
   }
 
@@ -665,7 +994,7 @@ export class VoipPageComponent {
     this.loadingExtensions.set(true);
     try {
       const response = await this.api.get<ApiEnvelope<ExtensionsResponse>>(
-        `customer-portal/voip/extensions?accountUUID=${accountUUID}`
+        `customer-portal/voip/extensions?accountUUID=${encodeURIComponent(accountUUID)}`
       );
       this.extensions.set(response.data?.items ?? []);
     } catch {
@@ -675,13 +1004,217 @@ export class VoipPageComponent {
     }
   }
 
-  async loadCdrs(accountUUID: string) {
+  canManageExtension(ext: VoipExtension): boolean {
+    return Boolean(ext.CanManage);
+  }
+
+  hasVoicemail(ext: VoipExtension): boolean {
+    return Boolean(ext.VmEnabled);
+  }
+
+  async resetSipPassword(ext: VoipExtension) {
+    const confirmed = await this.openDialog<boolean>(VoipConfirmResetPasswordDialogComponent, {
+      width: '420px',
+      data: { extension: ext.VpeExtension, name: ext.VpeCallerIdName || ext.VpeName },
+    });
+    if (!confirmed) return;
+
+    this.busyExtensionUuid.set(ext.VpeUUID);
+    try {
+      const response = await this.api.post<ApiEnvelope<SipPasswordResetResponse>>(
+        `customer-portal/voip/extensions/${encodeURIComponent(ext.VpeUUID)}/password-reset`,
+        {}
+      );
+      const data = response.data ?? {};
+      const dialogData = {
+        username: data.username ?? data.Username ?? ext.VpeExtension,
+        password: data.password ?? data.Password ?? '',
+      };
+      this.notify('voip.actions.resetPasswordSuccess');
+      await this.openDialog<void>(VoipSipPasswordDialogComponent, {
+        width: '440px',
+        data: dialogData,
+      });
+      dialogData.password = '';
+    } catch (err) {
+      await this.handleExtensionActionError(err, 'voip.actions.resetPasswordError');
+    } finally {
+      this.busyExtensionUuid.set(null);
+    }
+  }
+
+  async setVoicemailPin(ext: VoipExtension) {
+    const pin = await this.openDialog<string | null>(VoipVoicemailPinDialogComponent, {
+      width: '420px',
+      data: { extension: ext.VpeExtension },
+    });
+    if (!pin) return;
+
+    this.busyExtensionUuid.set(ext.VpeUUID);
+    try {
+      await this.api.put<ApiEnvelope<VoipExtension>>(
+        `customer-portal/voip/extensions/${encodeURIComponent(ext.VpeUUID)}/voicemail-pin`,
+        { pin }
+      );
+      this.notify('voip.actions.voicemailPinSuccess');
+    } catch (err) {
+      await this.handleExtensionActionError(err, 'voip.actions.voicemailPinError');
+    } finally {
+      this.busyExtensionUuid.set(null);
+    }
+  }
+
+  async setDisplayName(ext: VoipExtension) {
+    const displayName = await this.openDialog<string | null>(VoipDisplayNameDialogComponent, {
+      width: '420px',
+      data: {
+        extension: ext.VpeExtension,
+        currentName: ext.VpeCallerIdName ?? ext.VpeName ?? '',
+      },
+    });
+    if (!displayName) return;
+
+    this.busyExtensionUuid.set(ext.VpeUUID);
+    try {
+      const response = await this.api.put<ApiEnvelope<VoipExtension>>(
+        `customer-portal/voip/extensions/${encodeURIComponent(ext.VpeUUID)}/display-name`,
+        { displayName }
+      );
+      const updated = response.data;
+      this.extensions.update((items) =>
+        items.map((item) =>
+          item.VpeUUID === ext.VpeUUID
+            ? { ...item, ...(updated ?? {}), VpeCallerIdName: updated?.VpeCallerIdName ?? displayName }
+            : item
+        )
+      );
+      this.notify('voip.actions.displayNameSuccess');
+    } catch (err) {
+      await this.handleExtensionActionError(err, 'voip.actions.displayNameError');
+    } finally {
+      this.busyExtensionUuid.set(null);
+    }
+  }
+
+  private async handleExtensionActionError(err: unknown, fallbackKey: string) {
+    if (isUnavailableError(err)) {
+      this.notify('voip.actions.unavailable');
+      const acc = this.selectedAccount();
+      if (acc) {
+        await this.loadExtensions(acc.VpaUUID);
+      }
+      return;
+    }
+    this.notify(fallbackKey);
+  }
+
+  private openDialog<R>(component: Parameters<MatDialog['open']>[0], config: { width: string; data: unknown }): Promise<R | undefined> {
+    return new Promise((resolve) => {
+      const ref = this.dialog.open(component, {
+        ...config,
+        maxWidth: '95vw',
+      });
+      ref.afterClosed().subscribe((result) => resolve(result as R | undefined));
+    });
+  }
+
+  private notify(key: string) {
+    this.snackBar.open(this.i18n.t(key), this.i18n.t('common.ok'), { duration: 6000 });
+  }
+
+  setCdrPeriod(preset: CdrPeriodPreset) {
+    this.cdrPeriod.set(preset);
+    this.cdrFilterError.set(null);
+    this.cdrOffset.set(0);
+    if (preset !== 'custom') {
+      const acc = this.selectedAccount();
+      if (acc) {
+        void this.loadCdrs(acc.VpaUUID, 0);
+      }
+    }
+  }
+
+  onCustomDateInput(field: 'from' | 'to', event: Event) {
+    const value = (event.target as HTMLInputElement).value;
+    if (field === 'from') {
+      this.cdrCustomFrom.set(value);
+    } else {
+      this.cdrCustomTo.set(value);
+    }
+    this.cdrFilterError.set(null);
+  }
+
+  applyCustomCdrPeriod() {
+    const range = this.resolveCdrRange();
+    if (!range) return;
+    this.cdrOffset.set(0);
+    const acc = this.selectedAccount();
+    if (acc) {
+      void this.loadCdrs(acc.VpaUUID, 0);
+    }
+  }
+
+  pageCdrs(direction: -1 | 1) {
+    const acc = this.selectedAccount();
+    if (!acc) return;
+    const nextOffset = Math.max(0, this.cdrOffset() + direction * this.cdrLimit);
+    void this.loadCdrs(acc.VpaUUID, nextOffset);
+  }
+
+  hasNextCdrs(): boolean {
+    const total = this.cdrTotal();
+    if (total !== null) {
+      return this.cdrOffset() + this.cdrs().length < total;
+    }
+    return this.cdrs().length >= this.cdrLimit;
+  }
+
+  private resolveCdrRange(): { from: string; to: string } | null {
+    const preset = this.cdrPeriod();
+    const today = new Date();
+    if (preset === 'today') {
+      return localCdrRange(today, today);
+    }
+    if (preset === '7d') {
+      return localCdrRange(addLocalDays(today, -6), today);
+    }
+    if (preset === '30d') {
+      return localCdrRange(addLocalDays(today, -29), today);
+    }
+    const fromDate = parseIsoDateOnly(this.cdrCustomFrom());
+    const toDate = parseIsoDateOnly(this.cdrCustomTo());
+    if (!fromDate || !toDate || fromDate.getTime() > toDate.getTime()) {
+      this.cdrFilterError.set('voip.cdrFilterInvalidRange');
+      return null;
+    }
+    const diffDays = Math.round((toDate.getTime() - fromDate.getTime()) / 86_400_000);
+    if (diffDays > MAX_CDR_RANGE_DAYS) {
+      this.cdrFilterError.set('voip.cdrFilterMaxRange');
+      return null;
+    }
+    this.cdrFilterError.set(null);
+    return localCdrRange(fromDate, toDate);
+  }
+
+  async loadCdrs(accountUUID: string, offset = this.cdrOffset()) {
+    const range = this.resolveCdrRange();
+    if (!range) return;
+
     this.loadingCdrs.set(true);
     try {
+      const params = new URLSearchParams({
+        accountUUID,
+        limit: String(this.cdrLimit),
+        offset: String(offset),
+        from: range.from,
+        to: range.to,
+      });
       const response = await this.api.get<ApiEnvelope<CdrsResponse>>(
-        `customer-portal/voip/cdrs?accountUUID=${accountUUID}`
+        `customer-portal/voip/cdrs?${params.toString()}`
       );
       this.cdrsForbidden.set(false);
+      this.cdrOffset.set(offset);
+      this.cdrTotal.set(typeof response.data?.total === 'number' ? response.data.total : null);
       this.cdrs.set(response.data?.items ?? []);
     } catch (err) {
       this.cdrs.set([]);
