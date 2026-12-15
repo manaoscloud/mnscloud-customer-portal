@@ -1257,7 +1257,7 @@ export class SecurityPageComponent {
       } else if (tab === 'threats') {
         await Promise.all([this.loadAlerts(0), this.loadBlocks()]);
       } else if (tab === 'vulnerabilities') {
-        await Promise.all([this.loadFindings(0), this.loadServers()]);
+        await Promise.all([this.loadFindings(0), this.loadServersForRules()]);
       } else if (tab === 'patches') {
         this.campaigns.set(
           (await this.api.get<ApiEnvelope<{ items: PatchCampaign[] }>>(`${this.base()}/patch-campaigns?limit=50`)).data?.items ?? [],
@@ -1346,10 +1346,14 @@ export class SecurityPageComponent {
     }
   }
 
-  async loadServers() {
-    if (this.servers().length > 0) return;
-    const response = await this.api.get<ApiEnvelope<{ items: Server[] }>>(`${this.base()}/servers`);
-    this.servers.set(response.data?.items ?? []);
+  /** Servers for the rule form only; non-blocking, and only with the Servers grant. */
+  async loadServersForRules() {
+    if (Number(this.account()?.Servers) !== 1 || this.servers().length > 0) return;
+    try {
+      this.servers.set((await this.api.get<ApiEnvelope<{ items: Server[] }>>(`${this.base()}/servers`)).data?.items ?? []);
+    } catch {
+      // the rule form still offers "all servers"
+    }
   }
 
   toggleFix(finding: Finding) {
