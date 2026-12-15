@@ -176,17 +176,19 @@ function isUnavailableError(err: unknown): boolean {
                   <mat-icon>contacts</mat-icon>
                   {{ 'voip.tabExtensions' | transloco }}
                 </button>
-                <button
-                  matButton
-                  type="button"
-                  role="tab"
-                  [attr.aria-selected]="activeTab() === 'cdrs'"
-                  [class.active-tab]="activeTab() === 'cdrs'"
-                  (click)="setTab('cdrs')"
-                >
-                  <mat-icon>history</mat-icon>
-                  {{ 'voip.tabCdrs' | transloco }}
-                </button>
+                @if (!cdrsForbidden()) {
+                  <button
+                    matButton
+                    type="button"
+                    role="tab"
+                    [attr.aria-selected]="activeTab() === 'cdrs'"
+                    [class.active-tab]="activeTab() === 'cdrs'"
+                    (click)="setTab('cdrs')"
+                  >
+                    <mat-icon>history</mat-icon>
+                    {{ 'voip.tabCdrs' | transloco }}
+                  </button>
+                }
               }
               @if (!numbersForbidden()) {
                 <button
@@ -254,7 +256,7 @@ function isUnavailableError(err: unknown): boolean {
             }
           }
 
-          @if (activeTab() === 'cdrs' && selectedAccount()) {
+          @if (activeTab() === 'cdrs' && selectedAccount() && !cdrsForbidden()) {
             @if (loadingCdrs()) {
               <p role="status">{{ 'voip.loadingCdrs' | transloco }}</p>
             } @else if (cdrs().length === 0) {
@@ -557,6 +559,7 @@ export class VoipPageComponent {
   readonly error = signal(false);
   readonly numbersError = signal(false);
   readonly portabilityError = signal(false);
+  readonly cdrsForbidden = signal(false);
   readonly numbersForbidden = signal(false);
   readonly portabilityForbidden = signal(false);
 
@@ -600,9 +603,11 @@ export class VoipPageComponent {
 
   async selectAccount(account: VoipAccount) {
     this.selectedAccount.set(account);
-    if (this.activeTab() === 'extensions' || this.activeTab() === 'cdrs') {
-      await this.refreshAccountTab(account.VpaUUID);
-    }
+    this.cdrsForbidden.set(false);
+    await Promise.all([
+      this.loadExtensions(account.VpaUUID),
+      this.loadCdrs(account.VpaUUID),
+    ]);
   }
 
   setTab(tab: Tab) {
@@ -630,6 +635,10 @@ export class VoipPageComponent {
       }
       return;
     }
+    if (tab === 'cdrs' && this.cdrsForbidden()) {
+      this.activeTab.set('extensions');
+      return;
+    }
     if (tab === 'numbers' && this.numbersForbidden()) {
       this.activeTab.set(hasAccount ? 'extensions' : 'portability');
       return;
@@ -645,6 +654,11 @@ export class VoipPageComponent {
     } else if (this.activeTab() === 'cdrs') {
       await this.loadCdrs(accountUUID);
     }
+  }
+
+  private markUnavailable(setForbidden: (forbidden: boolean) => void) {
+    setForbidden(true);
+    this.ensureValidActiveTab();
   }
 
   async loadExtensions(accountUUID: string) {
@@ -667,9 +681,13 @@ export class VoipPageComponent {
       const response = await this.api.get<ApiEnvelope<CdrsResponse>>(
         `customer-portal/voip/cdrs?accountUUID=${accountUUID}`
       );
+      this.cdrsForbidden.set(false);
       this.cdrs.set(response.data?.items ?? []);
-    } catch {
+    } catch (err) {
       this.cdrs.set([]);
+      if (isUnavailableError(err)) {
+        this.markUnavailable((forbidden) => this.cdrsForbidden.set(forbidden));
+      }
     } finally {
       this.loadingCdrs.set(false);
     }
@@ -685,8 +703,7 @@ export class VoipPageComponent {
     } catch (err) {
       this.numbers.set([]);
       if (isUnavailableError(err)) {
-        this.numbersForbidden.set(true);
-        this.ensureValidActiveTab();
+        this.markUnavailable((forbidden) => this.numbersForbidden.set(forbidden));
       } else {
         this.numbersError.set(true);
       }
@@ -707,8 +724,7 @@ export class VoipPageComponent {
     } catch (err) {
       this.portabilityOrders.set([]);
       if (isUnavailableError(err)) {
-        this.portabilityForbidden.set(true);
-        this.ensureValidActiveTab();
+        this.markUnavailable((forbidden) => this.portabilityForbidden.set(forbidden));
       } else {
         this.portabilityError.set(true);
       }
