@@ -1,3 +1,4 @@
+import type { ComponentType } from '@angular/cdk/portal';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -6,6 +7,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslocoPipe } from '@jsverse/transloco';
+import { AuthService } from '../../core/auth/auth.service';
 import { PortalI18nService } from '../../core/i18n/portal-i18n.service';
 import { ApiService } from '../../services/api.service';
 import type { ApiEnvelope } from '../../models/session.model';
@@ -13,6 +15,7 @@ import {
   type CustomerPortalIspActiveSuspension,
   type CustomerPortalIspCancelResult,
   type CustomerPortalIspChangePlanResult,
+  type CustomerPortalIspCreateRequestResult,
   type CustomerPortalIspDiagnose,
   type CustomerPortalIspInvoice,
   type CustomerPortalIspInvoicePage,
@@ -20,17 +23,21 @@ import {
   type CustomerPortalIspPlan,
   type CustomerPortalIspSubscription,
   type CustomerPortalIspSubscriptionDetail,
+  type CustomerPortalIspSubscriptionRequest,
   type CustomerPortalIspSubscriptionStatus,
   type CustomerPortalIspSuspensionResult,
   type CustomerPortalIspTrustUnlockResult,
   type CustomerPortalIspUsage,
   type CustomerPortalIspUsageGranularity,
+  type CustomerPortalIspWorkOrder,
   MAX_SUSPEND_START_AHEAD_DAYS,
   addLocalDays,
   buildSuspensionRequestBody,
+  canManageSubscriptionRequests,
   canRequestSuspension,
   equipmentStateKey,
   formatLocalDateInput,
+  formatRequestedSummary,
   invoiceStatusKey,
   isSuspensionStartDateValid,
   mapIspPortalErrorKey,
@@ -39,11 +46,20 @@ import {
   normalizeSuspensionResult,
   noticeKindKey,
   parsePortalDate,
+  requestKindKey,
+  requestStatusKey,
   speedLabel,
   suspensionStateKey,
   trafficLabel,
+  workOrderKindKey,
+  workOrderStatusKey,
 } from './internet.model';
 import { InternetService } from './internet.service';
+import {
+  AddressChangeRequestDialogComponent,
+  ContactUpdateRequestDialogComponent,
+  type SubscriptionRequestDialogData,
+} from './subscription-request-dialogs.component';
 import { UsageChartComponent } from './usage-chart.component';
 import {
   SupportTicketDialogComponent,
@@ -150,6 +166,21 @@ type DiagnoseOutcomeView = {
           <mat-icon>check_circle</mat-icon>
           {{ 'internet.endSuspensionSuccess' | transloco }}
         </p>
+      }
+
+      @if (requestResult(); as reqRes) {
+        <div class="card success-banner" role="status" data-testid="request-success-banner">
+          <mat-icon>check_circle</mat-icon>
+          <div>
+            <strong>{{ 'internet.requests.createdTitle' | transloco }}</strong>
+            @if (reqRes.protocolCode) {
+              <p class="banner-detail">
+                {{ 'internet.requests.protocolLabel' | transloco }}:
+                <code class="protocol-code">{{ reqRes.protocolCode }}</code>
+              </p>
+            }
+          </div>
+        </div>
       }
 
       @if (actionErrorKey() && !suspendSub() && !endSuspensionTarget()) {
@@ -756,6 +787,132 @@ type DiagnoseOutcomeView = {
                   }
                 </ul>
               }
+            </section>
+
+            <section
+              class="requests-section"
+              [attr.data-requests-for]="sub.subscriptionUUID"
+            >
+              <div class="requests-header">
+                <h3 class="notices-heading">
+                  <mat-icon>assignment</mat-icon>
+                  {{ 'internet.requests.title' | transloco }}
+                </h3>
+                @if (canManageRequests()) {
+                  <div class="requests-actions">
+                    <button
+                      matButton="outlined"
+                      type="button"
+                      data-testid="request-address-btn"
+                      (click)="openAddressRequest(sub)"
+                    >
+                      <mat-icon>location_on</mat-icon>
+                      {{ 'internet.requests.addressAction' | transloco }}
+                    </button>
+                    <button
+                      matButton="outlined"
+                      type="button"
+                      data-testid="request-contact-btn"
+                      (click)="openContactRequest(sub)"
+                    >
+                      <mat-icon>contact_phone</mat-icon>
+                      {{ 'internet.requests.contactAction' | transloco }}
+                    </button>
+                  </div>
+                }
+              </div>
+
+              @if (requestsError()[sub.subscriptionUUID]) {
+                <p class="notices-error" role="alert">
+                  {{ 'internet.requests.loadError' | transloco }}
+                </p>
+              } @else if ((requests()[sub.subscriptionUUID] ?? []).length === 0) {
+                <p class="notices-empty" data-testid="requests-empty">
+                  {{ 'internet.requests.empty' | transloco }}
+                </p>
+              } @else {
+                <ul class="requests-list" data-testid="requests-list">
+                  @for (req of requests()[sub.subscriptionUUID] ?? []; track req.requestUUID) {
+                    <li class="request-card">
+                      <div class="request-card-top">
+                        <span class="notice-kind">{{ requestKind(req.kind) | transloco }}</span>
+                        <span
+                          class="status-chip request-status"
+                          [attr.data-status]="req.status"
+                        >
+                          {{ requestStatus(req.status) | transloco }}
+                        </span>
+                        @if (req.protocolCode) {
+                          <code class="protocol-code">{{ req.protocolCode }}</code>
+                        }
+                      </div>
+                      @if (formatRequested(req.kind, req.requested); as summary) {
+                        <p class="request-summary">{{ summary }}</p>
+                      }
+                      <div class="request-dates">
+                        <span>
+                          {{ 'internet.requests.createdAt' | transloco }}:
+                          {{ formatDate(req.dateCreated) }}
+                        </span>
+                        @if (req.dateDecided) {
+                          <span>
+                            {{ 'internet.requests.decidedAt' | transloco }}:
+                            {{ formatDate(req.dateDecided) }}
+                          </span>
+                        }
+                      </div>
+                      @if (req.decisionNote) {
+                        <p class="request-note">
+                          <strong>{{ 'internet.requests.decisionNote' | transloco }}:</strong>
+                          {{ req.decisionNote }}
+                        </p>
+                      }
+                    </li>
+                  }
+                </ul>
+              }
+
+              <div class="work-orders-subsection">
+                <h4 class="work-orders-heading">
+                  <mat-icon>build</mat-icon>
+                  {{ 'internet.workOrders.title' | transloco }}
+                </h4>
+                @if (workOrdersError()[sub.subscriptionUUID]) {
+                  <p class="notices-error" role="alert">
+                    {{ 'internet.workOrders.loadError' | transloco }}
+                  </p>
+                } @else if ((workOrders()[sub.subscriptionUUID] ?? []).length === 0) {
+                  <p class="notices-empty" data-testid="work-orders-empty">
+                    {{ 'internet.workOrders.empty' | transloco }}
+                  </p>
+                } @else {
+                  <ul class="requests-list" data-testid="work-orders-list">
+                    @for (wo of workOrders()[sub.subscriptionUUID] ?? []; track wo.workOrderUUID) {
+                      <li class="request-card">
+                        <div class="request-card-top">
+                          <span class="notice-kind">{{ workOrderKind(wo.kind) | transloco }}</span>
+                          <span
+                            class="status-chip work-order-status"
+                            [attr.data-status]="wo.status"
+                          >
+                            {{ workOrderStatus(wo.status) | transloco }}
+                          </span>
+                        </div>
+                        <div class="request-dates">
+                          <span>
+                            {{ 'internet.workOrders.scheduledAt' | transloco }}:
+                            @if (wo.scheduledAt) {
+                              {{ formatDate(wo.scheduledAt) }}
+                            } @else {
+                              {{ 'internet.workOrders.notScheduled' | transloco }}
+                            }
+                          </span>
+                        </div>
+                      </li>
+                    }
+                  </ul>
+                }
+              </div>
             </section>
           </article>
         }
@@ -1793,18 +1950,105 @@ type DiagnoseOutcomeView = {
     .diagnose-actions {
       flex-wrap: wrap;
     }
+    .requests-section {
+      display: grid;
+      gap: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--mat-sys-outline-variant);
+    }
+    .requests-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .requests-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .requests-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 8px;
+    }
+    .request-card {
+      display: grid;
+      gap: 6px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      background: var(--mat-sys-surface-container-low);
+      font-size: 13px;
+    }
+    .request-card-top {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .request-summary,
+    .request-note {
+      margin: 0;
+      color: var(--mat-sys-on-surface-variant);
+    }
+    .request-dates {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--mat-sys-on-surface-variant);
+    }
+    .request-status[data-status='pending'] {
+      color: #92400e;
+      background: #fef3c7;
+    }
+    .request-status[data-status='approved'] {
+      color: #065f46;
+      background: #d1fae5;
+    }
+    .request-status[data-status='rejected'] {
+      color: var(--mat-sys-on-error-container);
+      background: var(--mat-sys-error-container);
+    }
+    .work-orders-subsection {
+      display: grid;
+      gap: 8px;
+      margin-top: 4px;
+    }
+    .work-orders-heading {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--mat-sys-on-surface-variant);
+    }
   `,
 })
 export class InternetPageComponent {
   private readonly api = inject(ApiService);
+  private readonly auth = inject(AuthService);
   private readonly internetService = inject(InternetService);
   private readonly i18n = inject(PortalI18nService);
   private readonly snackBar = inject(MatSnackBar);
   private readonly dialog = inject(MatDialog);
+  readonly canManageRequests = computed(() =>
+    canManageSubscriptionRequests(this.auth.user()?.role),
+  );
   readonly subscriptions = signal<CustomerPortalIspSubscription[]>([]);
   readonly statuses = signal<Record<string, CustomerPortalIspSubscriptionStatus>>({});
   readonly notices = signal<Record<string, CustomerPortalIspNotice[]>>({});
   readonly noticesError = signal<Record<string, boolean>>({});
+  readonly requests = signal<Record<string, CustomerPortalIspSubscriptionRequest[]>>({});
+  readonly requestsError = signal<Record<string, boolean>>({});
+  readonly workOrders = signal<Record<string, CustomerPortalIspWorkOrder[]>>({});
+  readonly workOrdersError = signal<Record<string, boolean>>({});
+  readonly requestResult = signal<CustomerPortalIspCreateRequestResult | null>(null);
   readonly invoicesState = signal<Record<string, SubscriptionInvoicesState>>({});
   readonly usageState = signal<Record<string, SubscriptionUsageState>>({});
   readonly reissuingPayment = signal<string | null>(null);
@@ -1861,6 +2105,11 @@ export class InternetPageComponent {
   readonly equipmentState = equipmentStateKey;
   readonly noticeKind = noticeKindKey;
   readonly invoiceStatus = invoiceStatusKey;
+  readonly requestKind = requestKindKey;
+  readonly requestStatus = requestStatusKey;
+  readonly workOrderKind = workOrderKindKey;
+  readonly workOrderStatus = workOrderStatusKey;
+  readonly formatRequested = formatRequestedSummary;
   readonly invoicePageLimit = 12;
 
   constructor() {
@@ -1880,6 +2129,8 @@ export class InternetPageComponent {
         items.flatMap((item) => [
           this.loadStatus(item.subscriptionUUID),
           this.loadNotices(item.subscriptionUUID),
+          this.loadRequests(item.subscriptionUUID),
+          this.loadWorkOrders(item.subscriptionUUID),
         ]),
       );
     } catch {
@@ -1917,6 +2168,65 @@ export class InternetPageComponent {
     } catch {
       this.noticesError.update((prev) => ({ ...prev, [uuid]: true }));
     }
+  }
+
+  async loadRequests(uuid: string): Promise<void> {
+    this.requestsError.update((prev) => ({ ...prev, [uuid]: false }));
+    try {
+      const items = await this.internetService.listRequests(uuid);
+      this.requests.update((prev) => ({ ...prev, [uuid]: items }));
+    } catch {
+      this.requestsError.update((prev) => ({ ...prev, [uuid]: true }));
+    }
+  }
+
+  async loadWorkOrders(uuid: string): Promise<void> {
+    this.workOrdersError.update((prev) => ({ ...prev, [uuid]: false }));
+    try {
+      const items = await this.internetService.listWorkOrders(uuid);
+      this.workOrders.update((prev) => ({ ...prev, [uuid]: items }));
+    } catch {
+      this.workOrdersError.update((prev) => ({ ...prev, [uuid]: true }));
+    }
+  }
+
+  openAddressRequest(sub: CustomerPortalIspSubscription): void {
+    this.openRequestDialog(sub, AddressChangeRequestDialogComponent);
+  }
+
+  openContactRequest(sub: CustomerPortalIspSubscription): void {
+    this.openRequestDialog(sub, ContactUpdateRequestDialogComponent);
+  }
+
+  private openRequestDialog(
+    sub: CustomerPortalIspSubscription,
+    component: ComponentType<
+      AddressChangeRequestDialogComponent | ContactUpdateRequestDialogComponent
+    >,
+  ): void {
+    const data: SubscriptionRequestDialogData = {
+      subscriptionUUID: sub.subscriptionUUID,
+      subscriptionID: sub.subscriptionID,
+    };
+    const ref = this.dialog.open<
+      AddressChangeRequestDialogComponent | ContactUpdateRequestDialogComponent,
+      SubscriptionRequestDialogData,
+      CustomerPortalIspCreateRequestResult
+    >(component, {
+      width: '520px',
+      data,
+    });
+    ref.afterClosed().subscribe((created) => {
+      if (!created) return;
+      this.requestResult.set(created);
+      this.snackBar.open(
+        this.i18n.t('internet.requests.createdToast', { protocol: created.protocolCode }),
+        this.i18n.t('common.ok'),
+        { duration: 5000 },
+      );
+      void this.loadRequests(sub.subscriptionUUID);
+      void this.loadWorkOrders(sub.subscriptionUUID);
+    });
   }
 
   async unlock(sub: CustomerPortalIspSubscription): Promise<void> {

@@ -6,8 +6,13 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { of } from 'rxjs';
 import { TranslocoTestingModule } from '@jsverse/transloco';
 import en from '../../../../public/i18n/en-US.json';
+import { AuthService } from '../../core/auth/auth.service';
 import { ApiError, ApiService } from '../../services/api.service';
 import { InternetPageComponent } from './internet-page.component';
+import {
+  AddressChangeRequestDialogComponent,
+  ContactUpdateRequestDialogComponent,
+} from './subscription-request-dialogs.component';
 import { makeDiagnose } from './internet-diagnose.fixture';
 import { makeUsage, makeUsageDayPoints } from './internet-usage.fixture';
 import { SupportTicketDialogComponent } from '../support/support-ticket-dialog.component';
@@ -19,17 +24,23 @@ import {
   type CustomerPortalIspSubscriptionStatus,
   addLocalDays,
   buildSuspensionRequestBody,
+  canManageSubscriptionRequests,
   canRequestSuspension,
   equipmentStateKey,
   formatLocalDateInput,
+  formatZipMask,
   invoiceStatusKey,
   isSuspensionStartDateValid,
+  isValidEmail,
+  isValidStateCode,
+  isValidZip,
   mapIspPortalErrorKey,
   normalizeNotice,
   normalizeSubscriptionStatus,
   noticeKindKey,
   speedLabel,
   trafficLabel,
+  workOrderKindKey,
 } from './internet.model';
 
 const SUBSCRIPTION: CustomerPortalIspSubscription = {
@@ -297,6 +308,9 @@ describe('InternetPageComponent', () => {
       }
       if (path.includes('/invoices')) {
         return Promise.resolve({ data: { items: [], total: 0, limit: 12, offset: 0 } });
+      }
+      if (path.includes('/requests') || path.includes('/work-orders')) {
+        return Promise.resolve({ data: { items: [] } });
       }
       return Promise.resolve({ data: { items: [SUBSCRIPTION] } });
     });
@@ -1506,6 +1520,175 @@ describe('InternetPageComponent', () => {
 
       expect(el.querySelector('[data-testid="usage-totals"]')).toBeTruthy();
       expect(el.querySelector('[data-testid="usage-error"]')).toBeNull();
+    });
+  });
+
+  describe('Solicitações e ordens de serviço (S6)', () => {
+    it('validates S6 model helpers and 409 error mapping', () => {
+      expect(canManageSubscriptionRequests('CUSTOMER_OWNER')).toBe(true);
+      expect(canManageSubscriptionRequests('CUSTOMER_ADMIN')).toBe(true);
+      expect(canManageSubscriptionRequests('CUSTOMER_USER')).toBe(false);
+      expect(canManageSubscriptionRequests(null)).toBe(false);
+
+      expect(workOrderKindKey('INSTALLATION')).toBe('internet.workOrderKind.INSTALLATION');
+      expect(workOrderKindKey('REPAIR')).toBe('internet.workOrderKind.REPAIR');
+      expect(workOrderKindKey('REMOVAL')).toBe('internet.workOrderKind.REMOVAL');
+      expect(workOrderKindKey('ADDRESS_CHANGE')).toBe('internet.workOrderKind.ADDRESS_CHANGE');
+
+      expect(formatZipMask('01001000')).toBe('01001-000');
+      expect(isValidZip('01001-000')).toBe(true);
+      expect(isValidZip('01001')).toBe(false);
+      expect(isValidStateCode('SP')).toBe(true);
+      expect(isValidStateCode('S1')).toBe(false);
+      expect(isValidEmail('user@example.com')).toBe(true);
+      expect(isValidEmail('bad')).toBe(false);
+
+      expect(mapIspPortalErrorKey(new ApiError('ISP request already pending', 409), 'x')).toBe(
+        'internet.errors.requestAlreadyPending',
+      );
+      expect(mapIspPortalErrorKey(new ApiError('Conflict', 409), 'x')).toBe(
+        'internet.errors.requestAlreadyPending',
+      );
+    });
+
+    it('renders requests and work orders and gates action buttons to owner/admin', async () => {
+      apiGet.mockImplementation((path: string) => {
+        if (path.includes('/status')) return Promise.resolve({ data: { status: STATUS } });
+        if (path.includes('/notices')) return Promise.resolve({ data: { items: [] } });
+        if (path.includes('/requests')) {
+          return Promise.resolve({
+            data: {
+              items: [
+                {
+                  requestUUID: 'req-1',
+                  kind: 'address',
+                  status: 'rejected',
+                  protocolCode: '20261215-0010',
+                  requested: { street: 'Rua Nova', number: '42', district: 'Centro', city: 'SP', state: 'SP', zip: '01001000' },
+                  decisionNote: 'Área sem viabilidade',
+                  dateCreated: '2026-12-15T10:00:00Z',
+                  dateDecided: '2026-12-15T12:00:00Z',
+                },
+              ],
+            },
+          });
+        }
+        if (path.includes('/work-orders')) {
+          return Promise.resolve({
+            data: {
+              items: [
+                {
+                  workOrderUUID: 'wo-1',
+                  kind: 'ADDRESS_CHANGE',
+                  status: 'OPEN',
+                  scheduledAt: null,
+                  dateCreated: '2026-12-15T10:00:00Z',
+                },
+                {
+                  workOrderUUID: 'wo-2',
+                  kind: 'INSTALLATION',
+                  status: 'SCHEDULED',
+                  scheduledAt: '2026-12-20T14:00:00Z',
+                  dateCreated: '2026-12-14T10:00:00Z',
+                },
+              ],
+            },
+          });
+        }
+        return Promise.resolve({ data: { items: [SUBSCRIPTION] } });
+      });
+
+      TestBed.overrideProvider(AuthService, {
+        useValue: { user: () => ({ role: 'CUSTOMER_USER' }) },
+      });
+      const userFixture = TestBed.createComponent(InternetPageComponent);
+      await userFixture.componentInstance.load();
+      userFixture.detectChanges();
+
+      const userEl = userFixture.nativeElement as HTMLElement;
+      expect(userEl.querySelector('[data-testid="request-address-btn"]')).toBeNull();
+      expect(userEl.querySelector('[data-testid="request-contact-btn"]')).toBeNull();
+      expect(userEl.querySelector('[data-testid="requests-list"]')?.textContent).toContain(
+        '20261215-0010',
+      );
+      expect(userEl.querySelector('[data-testid="requests-list"]')?.textContent).toContain(
+        'Área sem viabilidade',
+      );
+      const woText = userEl.querySelector('[data-testid="work-orders-list"]')?.textContent ?? '';
+      expect(woText).toContain(en['internet.workOrderKind.ADDRESS_CHANGE']);
+      expect(woText).toContain(en['internet.workOrderKind.INSTALLATION']);
+      expect(woText).toContain(en['internet.workOrders.notScheduled']);
+
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        imports: [
+          InternetPageComponent,
+          TranslocoTestingModule.forRoot({
+            langs: { 'en-US': en },
+            translocoConfig: { availableLangs: ['en-US'], defaultLang: 'en-US' },
+          }),
+        ],
+        providers: [
+          provideRouter([]),
+          { provide: ApiService, useValue: { get: apiGet, post: apiPost } },
+          { provide: MatSnackBar, useValue: { open: snackBarOpen } },
+          { provide: AuthService, useValue: { user: () => ({ role: 'CUSTOMER_OWNER' }) } },
+        ],
+      });
+      const ownerFixture = TestBed.createComponent(InternetPageComponent);
+      await ownerFixture.componentInstance.load();
+      ownerFixture.detectChanges();
+      const ownerEl = ownerFixture.nativeElement as HTMLElement;
+      expect(ownerEl.querySelector('[data-testid="request-address-btn"]')).toBeTruthy();
+      expect(ownerEl.querySelector('[data-testid="request-contact-btn"]')).toBeTruthy();
+    });
+
+    it('opens request dialogs, displays the created protocol code, and refreshes lists', async () => {
+      const dialogOpen = vi.fn().mockReturnValue({
+        afterClosed: () =>
+          of({
+            requestUUID: 'req-9',
+            kind: 'contact',
+            status: 'pending',
+            protocolCode: '20261215-0099',
+            workOrderUUID: null,
+            dateCreated: '2026-12-15T15:00:00Z',
+          }),
+      });
+
+      TestBed.overrideProvider(AuthService, {
+        useValue: { user: () => ({ role: 'CUSTOMER_ADMIN' }) },
+      });
+      TestBed.overrideProvider(MatDialog, { useValue: { open: dialogOpen } });
+
+      const fixture = TestBed.createComponent(InternetPageComponent);
+      await fixture.componentInstance.load();
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      (el.querySelector('[data-testid="request-address-btn"]') as HTMLButtonElement).click();
+      expect(dialogOpen).toHaveBeenCalledWith(
+        AddressChangeRequestDialogComponent,
+        expect.objectContaining({
+          data: { subscriptionUUID: 'sub-1', subscriptionID: 101 },
+        }),
+      );
+
+      (el.querySelector('[data-testid="request-contact-btn"]') as HTMLButtonElement).click();
+      expect(dialogOpen).toHaveBeenCalledWith(
+        ContactUpdateRequestDialogComponent,
+        expect.objectContaining({
+          data: { subscriptionUUID: 'sub-1', subscriptionID: 101 },
+        }),
+      );
+
+      fixture.detectChanges();
+      expect(el.querySelector('[data-testid="request-success-banner"]')?.textContent).toContain(
+        '20261215-0099',
+      );
+      expect(snackBarOpen).toHaveBeenCalled();
+      expect(apiGet).toHaveBeenCalledWith('customer-portal/isp/subscriptions/sub-1/requests');
+      expect(apiGet).toHaveBeenCalledWith('customer-portal/isp/subscriptions/sub-1/work-orders');
     });
   });
 });

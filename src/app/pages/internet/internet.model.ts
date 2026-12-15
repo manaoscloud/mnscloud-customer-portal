@@ -1,3 +1,4 @@
+import type { CustomerPortalRole } from '../../models/session.model';
 import { ApiError } from '../../services/api.service';
 
 export type CustomerPortalIspSubscription = {
@@ -246,6 +247,62 @@ export type CustomerPortalIspUsage = {
   totalUploadBytes: number;
 };
 
+export type CustomerPortalIspRequestKind = 'address' | 'contact';
+
+export type CustomerPortalIspRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export type CustomerPortalIspAddressPayload = {
+  street: string;
+  number: string;
+  district: string;
+  complement?: string | null;
+  city: string;
+  state: string;
+  zip: string;
+};
+
+export type CustomerPortalIspContactPayload = {
+  phone?: string | null;
+  email?: string | null;
+};
+
+export type CustomerPortalIspSubscriptionRequest = {
+  requestUUID: string;
+  kind: CustomerPortalIspRequestKind | string;
+  status: CustomerPortalIspRequestStatus | string;
+  protocolCode: string;
+  requested:
+    | CustomerPortalIspAddressPayload
+    | CustomerPortalIspContactPayload
+    | Record<string, unknown>
+    | null;
+  decisionNote: string | null;
+  dateCreated: string;
+  dateDecided: string | null;
+};
+
+export type CustomerPortalIspCreateRequestBody =
+  | { kind: 'address'; address: CustomerPortalIspAddressPayload }
+  | { kind: 'contact'; contact: CustomerPortalIspContactPayload };
+
+export type CustomerPortalIspCreateRequestResult = {
+  requestUUID: string;
+  kind: CustomerPortalIspRequestKind | string;
+  status: CustomerPortalIspRequestStatus | string;
+  protocolCode: string;
+  workOrderUUID: string | null;
+  dateCreated: string;
+};
+
+export type CustomerPortalIspWorkOrder = {
+  workOrderUUID: string;
+  kind: string;
+  status: string;
+  scheduledAt: string | null;
+  dateCreated: string;
+  dateClosed?: string | null;
+};
+
 const KNOWN_ISP_PORTAL_ERRORS: ReadonlyMap<string, string> = new Map([
   ['ISP portal suspension is disabled', 'internet.errors.portalSuspensionDisabled'],
   ['ISP portal suspension is not available', 'internet.errors.portalSuspensionNotAvailable'],
@@ -264,6 +321,9 @@ const KNOWN_ISP_PORTAL_ERRORS: ReadonlyMap<string, string> = new Map([
   ['ISP trust unlock is already active', 'internet.errors.trustUnlockAlreadyActive'],
   ['ISP trust unlock limit reached', 'internet.errors.trustUnlockLimitReached'],
   ['ISP trust unlock reason is required', 'internet.errors.trustUnlockReasonRequired'],
+  ['Invalid ISP request', 'internet.errors.invalidRequest'],
+  ['ISP request already pending', 'internet.errors.requestAlreadyPending'],
+  ['ISP request not found', 'internet.errors.requestNotFound'],
   ['Internet portal access is unavailable', 'internet.errors.permissionDenied'],
   ['Customer portal session is unavailable', 'internet.errors.portalUnavailable'],
   ['ISP permission is required', 'internet.errors.permissionDenied'],
@@ -462,6 +522,9 @@ export function mapIspPortalErrorKey(error: unknown, fallbackKey: string): strin
   if (error instanceof ApiError && error.status === 403) {
     return 'internet.errors.permissionDenied';
   }
+  if (error instanceof ApiError && error.status === 409) {
+    return 'internet.errors.requestAlreadyPending';
+  }
   return fallbackKey;
 }
 
@@ -556,4 +619,119 @@ export function trafficLabel(bytes: number | null | undefined): string {
   if (!bytes || bytes <= 0) return '0 GB';
   const gib = bytes / (1024 * 1024 * 1024);
   return `${gib.toFixed(1)} GB`;
+}
+
+export function canManageSubscriptionRequests(
+  role: CustomerPortalRole | null | undefined,
+): boolean {
+  return role === 'CUSTOMER_OWNER' || role === 'CUSTOMER_ADMIN';
+}
+
+export function requestKindKey(kind: string | null | undefined): string {
+  switch (kind) {
+    case 'address':
+      return 'internet.requestKind.address';
+    case 'contact':
+      return 'internet.requestKind.contact';
+    default:
+      return 'internet.requestKind.unknown';
+  }
+}
+
+export function requestStatusKey(status: string | null | undefined): string {
+  switch (status) {
+    case 'pending':
+      return 'internet.requestStatus.pending';
+    case 'approved':
+      return 'internet.requestStatus.approved';
+    case 'rejected':
+      return 'internet.requestStatus.rejected';
+    default:
+      return 'internet.requestStatus.unknown';
+  }
+}
+
+const KNOWN_WORK_ORDER_KINDS: ReadonlyMap<string, string> = new Map([
+  ['INSTALLATION', 'internet.workOrderKind.INSTALLATION'],
+  ['REPAIR', 'internet.workOrderKind.REPAIR'],
+  ['REMOVAL', 'internet.workOrderKind.REMOVAL'],
+  ['ADDRESS_CHANGE', 'internet.workOrderKind.ADDRESS_CHANGE'],
+  ['MAINTENANCE', 'internet.workOrderKind.MAINTENANCE'],
+  ['INSPECTION', 'internet.workOrderKind.INSPECTION'],
+  ['UPGRADE', 'internet.workOrderKind.UPGRADE'],
+  ['OTHER', 'internet.workOrderKind.OTHER'],
+]);
+
+export function workOrderKindKey(kind: string | null | undefined): string {
+  const normalized = typeof kind === 'string' ? kind.trim().toUpperCase() : '';
+  return KNOWN_WORK_ORDER_KINDS.get(normalized) ?? 'internet.workOrderKind.unknown';
+}
+
+const KNOWN_WORK_ORDER_STATUSES: ReadonlyMap<string, string> = new Map([
+  ['OPEN', 'internet.workOrderStatus.open'],
+  ['PENDING', 'internet.workOrderStatus.pending'],
+  ['SCHEDULED', 'internet.workOrderStatus.scheduled'],
+  ['IN_PROGRESS', 'internet.workOrderStatus.inProgress'],
+  ['COMPLETED', 'internet.workOrderStatus.completed'],
+  ['DONE', 'internet.workOrderStatus.completed'],
+  ['CLOSED', 'internet.workOrderStatus.closed'],
+  ['CANCELLED', 'internet.workOrderStatus.cancelled'],
+  ['CANCELED', 'internet.workOrderStatus.cancelled'],
+]);
+
+export function workOrderStatusKey(status: string | null | undefined): string {
+  const normalized = typeof status === 'string' ? status.trim().toUpperCase() : '';
+  return KNOWN_WORK_ORDER_STATUSES.get(normalized) ?? 'internet.workOrderStatus.unknown';
+}
+
+export function normalizeZipDigits(raw: string): string {
+  return raw.replace(/\D/g, '').slice(0, 8);
+}
+
+export function formatZipMask(raw: string): string {
+  const digits = normalizeZipDigits(raw);
+  if (digits.length <= 5) {
+    return digits;
+  }
+  return `${digits.slice(0, 5)}-${digits.slice(5)}`;
+}
+
+export function isValidZip(raw: string): boolean {
+  return normalizeZipDigits(raw).length === 8;
+}
+
+export function isValidStateCode(raw: string): boolean {
+  return /^[A-Za-z]{2}$/.test(raw.trim());
+}
+
+export function isValidEmail(raw: string): boolean {
+  const trimmed = raw.trim();
+  return trimmed.length > 0 && trimmed.length <= 320 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+}
+
+export function formatRequestedSummary(
+  kind: string,
+  requested: Record<string, unknown> | null | undefined,
+): string {
+  if (!requested) return '';
+  if (kind === 'address') {
+    const street = readString(requested['street']);
+    const number = readString(requested['number']);
+    const complement = readString(requested['complement']);
+    const district = readString(requested['district']);
+    const city = readString(requested['city']);
+    const state = readString(requested['state']);
+    const zip = readString(requested['zip']);
+    const head = [street, number].filter(Boolean).join(', ');
+    const comp = complement ? ` (${complement})` : '';
+    const locality = [district, [city, state].filter(Boolean).join('/')].filter(Boolean).join(' - ');
+    const tail = zip ? formatZipMask(zip) : '';
+    return [`${head}${comp}`.trim(), locality, tail].filter(Boolean).join(', ');
+  }
+  if (kind === 'contact') {
+    const phone = readString(requested['phone']);
+    const email = readString(requested['email']);
+    return [phone, email].filter(Boolean).join(' · ');
+  }
+  return '';
 }

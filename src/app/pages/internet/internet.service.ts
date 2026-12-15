@@ -2,9 +2,13 @@ import { Injectable, inject } from '@angular/core';
 import type { ApiEnvelope } from '../../models/session.model';
 import { ApiService } from '../../services/api.service';
 import type {
+  CustomerPortalIspCreateRequestBody,
+  CustomerPortalIspCreateRequestResult,
   CustomerPortalIspDiagnose,
+  CustomerPortalIspSubscriptionRequest,
   CustomerPortalIspUsage,
   CustomerPortalIspUsageGranularity,
+  CustomerPortalIspWorkOrder,
 } from './internet.model';
 
 @Injectable({ providedIn: 'root' })
@@ -33,11 +37,49 @@ export class InternetService {
     return this.unwrapItem(response.data);
   }
 
+  async listRequests(uuid: string): Promise<CustomerPortalIspSubscriptionRequest[]> {
+    const response = await this.api.get<
+      ApiEnvelope<
+        CustomerPortalIspSubscriptionRequest[] | { items: CustomerPortalIspSubscriptionRequest[] }
+      >
+    >(`customer-portal/isp/subscriptions/${uuid}/requests`);
+    return this.unwrapItems(response.data);
+  }
+
+  async createRequest(
+    uuid: string,
+    body: CustomerPortalIspCreateRequestBody,
+  ): Promise<CustomerPortalIspCreateRequestResult> {
+    const response = await this.api.post<
+      ApiEnvelope<
+        CustomerPortalIspCreateRequestResult | { item: CustomerPortalIspCreateRequestResult }
+      >
+    >(`customer-portal/isp/subscriptions/${uuid}/requests`, body);
+    return this.unwrapItem(response.data);
+  }
+
+  async listWorkOrders(uuid: string): Promise<CustomerPortalIspWorkOrder[]> {
+    const response = await this.api.get<
+      ApiEnvelope<CustomerPortalIspWorkOrder[] | { items: CustomerPortalIspWorkOrder[] }>
+    >(`customer-portal/isp/subscriptions/${uuid}/work-orders`);
+    return this.unwrapItems(response.data);
+  }
+
   private unwrapItem<T>(data: T | { item?: T } | undefined): T {
     const payload = data as (T & { item?: T }) | undefined;
     if (payload && typeof payload === 'object' && 'item' in payload && payload.item !== undefined) {
       return payload.item;
     }
     return data as T;
+  }
+
+  private unwrapItems<T>(data: T[] | { items?: T[] } | undefined): T[] {
+    if (Array.isArray(data)) {
+      return data;
+    }
+    if (data && typeof data === 'object' && Array.isArray(data.items)) {
+      return data.items;
+    }
+    return [];
   }
 }
