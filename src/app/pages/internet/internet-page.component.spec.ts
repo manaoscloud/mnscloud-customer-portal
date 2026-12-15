@@ -9,6 +9,7 @@ import en from '../../../../public/i18n/en-US.json';
 import { ApiError, ApiService } from '../../services/api.service';
 import { InternetPageComponent } from './internet-page.component';
 import { makeDiagnose } from './internet-diagnose.fixture';
+import { makeUsage, makeUsageDayPoints } from './internet-usage.fixture';
 import { SupportTicketDialogComponent } from '../support/support-ticket-dialog.component';
 import {
   type CustomerPortalIspDiagnose,
@@ -1376,6 +1377,135 @@ describe('InternetPageComponent', () => {
       fixture.detectChanges();
 
       expect(fixture.componentInstance.endSuspensionTarget()?.suspension.holdUUID).toBe('hold-9');
+    });
+  });
+
+  describe('usage history section', () => {
+    function mockUsageApi(
+      onUsage: (path: string) => Promise<{ data: ReturnType<typeof makeUsage> }>,
+    ): void {
+      apiGet.mockImplementation((path: string) => {
+        if (path.includes('/usage')) return onUsage(path);
+        if (path.includes('/invoices')) {
+          return Promise.resolve({ data: { items: [], total: 0, limit: 12, offset: 0 } });
+        }
+        if (path.includes('/status')) return Promise.resolve({ data: { status: STATUS } });
+        if (path.includes('/notices')) return Promise.resolve({ data: { items: [] } });
+        return Promise.resolve({ data: { items: [SUBSCRIPTION] } });
+      });
+    }
+
+    async function setupAndOpenUsage(
+      onUsage: (path: string) => Promise<{ data: ReturnType<typeof makeUsage> }>,
+    ) {
+      mockUsageApi(onUsage);
+      const fixture = TestBed.createComponent(InternetPageComponent);
+      await fixture.componentInstance.load();
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('[data-testid="usage-totals"]')).toBeNull();
+      expect(apiGet).not.toHaveBeenCalledWith(expect.stringContaining('/usage'));
+
+      (el.querySelector('[data-testid="usage-toggle"]') as HTMLButtonElement).click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      return { fixture, el };
+    }
+
+    it('is collapsed by default, loads monthly usage on open, and switches to daily view with month selector', async () => {
+      const monthUsage = makeUsage();
+      const dayUsage = makeUsage({
+        granularity: 'day',
+        month: '2026-12',
+        estimated: 1,
+        points: makeUsageDayPoints(),
+      });
+      const { fixture, el } = await setupAndOpenUsage((path) =>
+        Promise.resolve({ data: path.includes('granularity=day') ? dayUsage : monthUsage }),
+      );
+
+      expect(apiGet).toHaveBeenCalledWith(
+        'customer-portal/isp/subscriptions/sub-1/usage?granularity=month',
+      );
+      expect(el.querySelector('[data-testid="usage-totals"]')?.textContent).toContain(
+        trafficLabel(monthUsage.totalDownloadBytes),
+      );
+      expect(el.querySelectorAll('g.bar-group').length).toBe(12);
+      expect(el.querySelector('[data-testid="usage-estimate-note"]')).toBeNull();
+
+      (el.querySelector('[data-testid="usage-granularity-day"]') as HTMLButtonElement).click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(apiGet).toHaveBeenCalledWith(
+        'customer-portal/isp/subscriptions/sub-1/usage?granularity=day&month=2026-12',
+      );
+      const monthSelect = el.querySelector('[data-testid="usage-month-select"]') as HTMLSelectElement;
+      expect(monthSelect).toBeTruthy();
+      expect(monthSelect.options.length).toBe(12);
+      expect(el.querySelectorAll('g.bar-group').length).toBe(3);
+      expect(el.querySelector('[data-testid="usage-estimate-note"]')?.textContent).toContain(
+        en['internet.usage.estimateNote'],
+      );
+
+      fixture.componentInstance.selectUsageMonth('sub-1', '2026-11');
+      await fixture.whenStable();
+      expect(apiGet).toHaveBeenCalledWith(
+        'customer-portal/isp/subscriptions/sub-1/usage?granularity=day&month=2026-11',
+      );
+    });
+
+    it('shows empty state when metricsAvailable is 0', async () => {
+      const { el } = await setupAndOpenUsage(() =>
+        Promise.resolve({
+          data: makeUsage({ metricsAvailable: 0, points: [], totalDownloadBytes: 0, totalUploadBytes: 0 }),
+        }),
+      );
+
+      expect(el.querySelector('[data-testid="usage-empty"]')?.textContent).toContain(
+        en['internet.usage.empty'],
+      );
+      expect(el.querySelector('mcp-usage-chart')).toBeNull();
+    });
+
+    it('shows loading state and error state with retry', async () => {
+      let rejectFirst!: (err: unknown) => void;
+      let calls = 0;
+      mockUsageApi(() => {
+        calls += 1;
+        if (calls === 1) {
+          return new Promise((_, reject) => {
+            rejectFirst = reject;
+          });
+        }
+        return Promise.resolve({ data: makeUsage() });
+      });
+
+      const fixture = TestBed.createComponent(InternetPageComponent);
+      await fixture.componentInstance.load();
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      (el.querySelector('[data-testid="usage-toggle"]') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      expect(el.querySelector('[data-testid="usage-loading"]')).toBeTruthy();
+
+      rejectFirst(new ApiError('Invalid ISP usage period', 400));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(el.querySelector('[data-testid="usage-error"]')?.textContent).toContain(
+        en['internet.errors.invalidUsagePeriod'],
+      );
+
+      (el.querySelector('[data-testid="usage-retry"]') as HTMLButtonElement).click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(el.querySelector('[data-testid="usage-totals"]')).toBeTruthy();
+      expect(el.querySelector('[data-testid="usage-error"]')).toBeNull();
     });
   });
 });
