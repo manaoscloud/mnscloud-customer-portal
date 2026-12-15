@@ -10,6 +10,9 @@ import {
   paragraphs,
   reportMonths,
   stateKey,
+  uncoveredServersCount,
+  vulnCoverageReasonKey,
+  vulnCoverageState,
   type Finding,
   type SecurityAccount,
 } from './security-page.component';
@@ -81,5 +84,32 @@ describe('Security portal page helpers', () => {
     const server = { antivirusEngine: 'xprotect', antivirusInstalled: 1 } as never;
     expect(antivirusName(server)).toBe('XProtect');
     expect(antivirusName({ antivirusEngine: 'clamav', antivirusInstalled: 0 } as never)).toBeNull();
+  });
+
+  it('normalizes vulnerability coverage states, reason keys and uncovered server counts', () => {
+    expect(vulnCoverageState('supported')).toBe('supported');
+    expect(vulnCoverageState('partial')).toBe('partial');
+    expect(vulnCoverageState('unsupported')).toBe('unsupported');
+    expect(vulnCoverageState(null)).toBe('pending');
+    expect(vulnCoverageState(undefined)).toBe('pending');
+    expect(vulnCoverageState('unexpected')).toBe('pending');
+
+    expect(stateKey('vulnCoverage', vulnCoverageState(null))).toBe('security.states.vulnCoverage.pending');
+    expect(vulnCoverageReasonKey('fixes_and_states')).toBe('security.vulnCoverageReason.fixes_and_states');
+    expect(vulnCoverageReasonKey('fixes_only')).toBe('security.vulnCoverageReason.fixes_only');
+    expect(vulnCoverageReasonKey('no_adapter')).toBe('security.vulnCoverageReason.no_adapter');
+    expect(vulnCoverageReasonKey('version_unsupported')).toBe('security.vulnCoverageReason.version_unsupported');
+    expect(vulnCoverageReasonKey(null)).toBeNull();
+    expect(vulnCoverageReasonKey('unknown_reason')).toBeNull();
+
+    expect(
+      uncoveredServersCount([
+        { vulnCoverage: 'supported' },
+        { vulnCoverage: 'partial' },
+        { vulnCoverage: 'unsupported' },
+        { vulnCoverage: null },
+        {},
+      ]),
+    ).toBe(3);
   });
 });
