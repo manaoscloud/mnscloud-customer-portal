@@ -140,6 +140,13 @@ export const routes: Routes = [
       { path: 'services', component: ServicesPageComponent },
       { path: 'support', component: SupportPageComponent },
       {
+        path: 'support/tickets/:uuid',
+        loadComponent: () =>
+          import('./pages/support/support-ticket-detail.component').then(
+            (m) => m.SupportTicketDetailComponent,
+          ),
+      },
+      {
         path: 'assistant',
         loadComponent: () =>
           import('./pages/assistant/assistant-page.component').then(

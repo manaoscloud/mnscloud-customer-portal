@@ -1117,4 +1117,19 @@ describe('InternetPageComponent', () => {
       'customer-portal/isp/subscriptions/sub-1/invoices?limit=12&offset=0',
     );
   });
+
+  it('renders an open ticket link per subscription targeting /support?new=1&subscription=<uuid>', async () => {
+    const fixture = TestBed.createComponent(InternetPageComponent);
+    await fixture.componentInstance.load();
+    fixture.detectChanges();
+
+    const links = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll('a'),
+    ) as HTMLAnchorElement[];
+    const ticketLink = links.find((a) =>
+      a.textContent?.includes(en['internet.openTicketAction']),
+    );
+    expect(ticketLink).toBeTruthy();
+    expect(ticketLink?.getAttribute('href')).toContain('/support?new=1&subscription=sub-1');
+  });
 });

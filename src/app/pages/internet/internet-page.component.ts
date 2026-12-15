@@ -390,6 +390,15 @@ type SubscriptionInvoicesState = {
                 <mat-icon>support_agent</mat-icon>
                 {{ 'internet.supportLink' | transloco }}
               </a>
+
+              <a
+                matButton="outlined"
+                routerLink="/support"
+                [queryParams]="{ new: '1', subscription: sub.subscriptionUUID }"
+              >
+                <mat-icon>confirmation_number</mat-icon>
+                {{ 'internet.openTicketAction' | transloco }}
+              </a>
             </div>
 
             <section class="invoices-section">
