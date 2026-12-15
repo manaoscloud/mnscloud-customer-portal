@@ -5,6 +5,7 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
+import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { ApiService } from '../../services/api.service';
 import type { ApiEnvelope } from '../../models/session.model';
@@ -27,7 +28,8 @@ export type SecurityAccount = {
   VulnRules?: number;
 };
 type Dashboard = Record<string, number>;
-type Server = {
+export type VulnCoverage = 'supported' | 'partial' | 'unsupported';
+export type Server = {
   uuid: string;
   name: string;
   publicIP: string | null;
@@ -39,6 +41,9 @@ type Server = {
   protectionStatus: string;
   mode: string;
   lastSyncAt: string | null;
+  vulnCoverage?: VulnCoverage | null;
+  vulnCoverageReason?: string | null;
+  vulnCoverageAt?: string | null;
 };
 type Alert = {
   uuid: string;
@@ -342,7 +347,31 @@ const KNOWN = {
   secret: ['generic', 'runtime_env', 'api_token', 'password', 'certificate', 'ssh_key', 'database'],
   campaign: ['running', 'paused', 'halted', 'aborted', 'completed'],
   campaignRun: ['waiting', 'running', 'success', 'partial', 'nothing', 'failed', 'cancelled'],
+  vulnCoverage: ['supported', 'partial', 'unsupported', 'pending'],
 } as const;
+const VULN_COVERAGE_REASONS = ['fixes_and_states', 'fixes_only', 'no_adapter', 'version_unsupported'] as const;
+
+/** Normalized vulnerability coverage state; NULL means not evaluated yet (pending). */
+export function vulnCoverageState(value: string | null | undefined): 'supported' | 'partial' | 'unsupported' | 'pending' {
+  if (value === 'supported' || value === 'partial' || value === 'unsupported') return value;
+  return 'pending';
+}
+
+/** Translation key of a known vulnerability coverage reason code, or null when absent/unknown. */
+export function vulnCoverageReasonKey(reason: string | null | undefined): string | null {
+  if (!reason) return null;
+  return (VULN_COVERAGE_REASONS as readonly string[]).includes(reason)
+    ? `security.vulnCoverageReason.${reason}`
+    : null;
+}
+
+/** Count of servers whose vulnerability coverage is unsupported or pending (not yet evaluated). */
+export function uncoveredServersCount(servers: readonly Pick<Server, 'vulnCoverage'>[]): number {
+  return servers.filter((server) => {
+    const state = vulnCoverageState(server.vulnCoverage);
+    return state === 'unsupported' || state === 'pending';
+  }).length;
+}
 /** A revealed value disappears from the screen after this many milliseconds. */
 export const REVEAL_VISIBLE_MS = 60_000;
 
@@ -368,7 +397,7 @@ export function canRequestUnblock(account: SecurityAccount | null, block: Block)
 /** Security of the Cyber Security accounts the provider published to this customer, by grant. */
 @Component({
   selector: 'mcp-security-page',
-  imports: [FormsModule, MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatSelectModule, TranslocoPipe, RiskRulesPanelComponent],
+  imports: [FormsModule, MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatSelectModule, MatTooltipModule, TranslocoPipe, RiskRulesPanelComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="page">
@@ -449,6 +478,7 @@ export function canRequestUnblock(account: SecurityAccount | null, block: Block)
                         <th scope="col">{{ 'security.firewall' | transloco }}</th>
                         <th scope="col">{{ 'security.crowdsec' | transloco }}</th>
                         <th scope="col">{{ 'security.bouncer' | transloco }}</th>
+                        <th scope="col" [matTooltip]="'security.vulnCoverageHelp' | transloco">{{ 'security.vulnCoverage' | transloco }}</th>
                         <th scope="col">{{ 'security.lastSync' | transloco }}</th>
                       </tr>
                     </thead>
@@ -464,6 +494,21 @@ export function canRequestUnblock(account: SecurityAccount | null, block: Block)
                           <td>{{ stateKey('service', item.firewallStatus) | transloco }}</td>
                           <td>{{ stateKey('service', item.crowdsecStatus) | transloco }}</td>
                           <td>{{ stateKey('service', item.bouncerStatus) | transloco }}</td>
+                          <td class="wrap">
+                            <span
+                              class="badge"
+                              [class.coverage-supported]="vulnCoverageState(item.vulnCoverage) === 'supported'"
+                              [class.coverage-partial]="vulnCoverageState(item.vulnCoverage) === 'partial'"
+                              [class.coverage-unsupported]="vulnCoverageState(item.vulnCoverage) === 'unsupported'"
+                              [matTooltip]="'security.vulnCoverageHelp' | transloco"
+                            >{{ stateKey('vulnCoverage', vulnCoverageState(item.vulnCoverage)) | transloco }}</span>
+                            @if (vulnCoverageReasonKey(item.vulnCoverageReason); as reasonKey) {
+                              <span class="hint">{{ reasonKey | transloco }}</span>
+                            }
+                            @if (item.vulnCoverageAt) {
+                              <span class="hint">{{ when(item.vulnCoverageAt) }}</span>
+                            }
+                          </td>
                           <td>{{ when(item.lastSyncAt) }}</td>
                         </tr>
                       }
@@ -627,6 +672,9 @@ export function canRequestUnblock(account: SecurityAccount | null, block: Block)
                 </mat-form-field>
               </div>
               <p class="hint">{{ 'security.vulnerabilitiesHint' | transloco }}</p>
+              @if (uncoveredServers() > 0) {
+                <p class="card coverage-notice" role="status">{{ 'security.vulnCoverageNotice' | transloco: { count: uncoveredServers() } }}</p>
+              }
               @if (findings().length === 0) {
                 <p class="card">{{ 'security.emptyFindings' | transloco }}</p>
               } @else {
@@ -1123,6 +1171,10 @@ export function canRequestUnblock(account: SecurityAccount | null, block: Block)
     .request-form mat-form-field { width: min(100%, 560px); }
     .secret-value { font-family: monospace; overflow-wrap: anywhere; white-space: normal; }
     .badge.urgent { background: var(--error-container, #fde7e9); color: var(--on-error-container, #8c1d18); }
+    .badge.coverage-supported { background: var(--success-container, #e6f4ea); color: var(--on-success-container, #137333); }
+    .badge.coverage-partial { background: var(--warning-container, #fef7e0); color: var(--on-warning-container, #b06000); }
+    .badge.coverage-unsupported { background: var(--error-container, #fde7e9); color: var(--on-error-container, #8c1d18); }
+    .coverage-notice { margin-bottom: 12px; border-inline-start: 4px solid var(--warning-color, #b06000); }
     .detail p { margin: 4px 0; }
     .command { display: block; margin: 6px 0; padding: 8px; font-family: monospace; overflow-wrap: anywhere; white-space: pre-wrap; background: var(--surface-container, rgba(0, 0, 0, 0.05)); border-radius: 6px; }
     @media print { .no-print, .tabs, .account-select { display: none !important; } }
@@ -1136,6 +1188,9 @@ export class SecurityPageComponent {
   readonly metrics = METRICS;
   readonly alertStatuses = KNOWN.alert;
   readonly stateKey = stateKey;
+  readonly vulnCoverageState = vulnCoverageState;
+  readonly vulnCoverageReasonKey = vulnCoverageReasonKey;
+  readonly uncoveredServers = computed(() => uncoveredServersCount(this.servers()));
   readonly canRequestUnblock = canRequestUnblock;
   readonly canAcceptRisk = canAcceptRisk;
   readonly findingStatuses = FINDING_STATUSES;
@@ -1227,6 +1282,7 @@ export class SecurityPageComponent {
 
   async selectAccount(uuid: string) {
     this.account.set(this.accounts().find((item) => item.CyaUUID === uuid) ?? null);
+    this.servers.set([]);
     this.vault.set(null);
     this.hide();
     const first = this.tabs()[0];
