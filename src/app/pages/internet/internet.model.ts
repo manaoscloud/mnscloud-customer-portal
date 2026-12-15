@@ -187,7 +187,7 @@ export type CustomerPortalIspDiagnoseOutcome =
 
 export type CustomerPortalIspDiagnose = {
   subscriptionUUID: string;
-  subscriptionID: number;
+  subscriptionID: string;
   checkedAt: string;
   outcome: CustomerPortalIspDiagnoseOutcome;
   serviceState: string;

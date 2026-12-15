@@ -1143,7 +1143,7 @@ describe('InternetPageComponent', () => {
     ): CustomerPortalIspDiagnose {
       return {
         subscriptionUUID: 'sub-1',
-        subscriptionID: 101,
+        subscriptionID: "ISB000101",
         checkedAt: '2026-12-15T10:00:00Z',
         outcome: 'normal',
         serviceState: 'active',
