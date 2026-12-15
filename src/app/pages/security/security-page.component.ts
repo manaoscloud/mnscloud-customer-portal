@@ -300,9 +300,9 @@ export function antivirusName(server: HardeningServer): string | null {
     ? (ANTIVIRUS_NAMES[server.antivirusEngine] ?? server.antivirusEngine)
     : null;
 }
-const FINDING_STATUSES = ['open', 'accepted_risk', 'fixed', 'all'] as const;
+const FINDING_STATUSES = ['open', 'accepted_risk', 'fixed', 'not_affected', 'all'] as const;
 const PERIOD_METRICS = ['opened', 'openedP0', 'fixed', 'fixedOnTime', 'fixedLate', 'accepted', 'riskExpired'];
-const CURRENT_METRICS = ['open', 'p0', 'p1', 'p2', 'p3', 'overdue', 'kev', 'acceptedRisks'];
+const CURRENT_METRICS = ['open', 'p0', 'p1', 'p2', 'p3', 'overdue', 'kev', 'acceptedRisks', 'notAffected'];
 
 /** The last 13 months (YYYY-MM), newest first, as the report accepts them. */
 /** Paragraphs of the report text published by the provider (blank lines split them). */
@@ -341,7 +341,7 @@ const KNOWN = {
   level: ['info', 'warning', 'error', 'critical'],
   request: ['pending', 'approved', 'rejected'],
   priority: ['P0', 'P1', 'P2', 'P3', 'info'],
-  finding: ['open', 'accepted_risk', 'fixed', 'false_positive'],
+  finding: ['open', 'accepted_risk', 'fixed', 'not_affected', 'false_positive'],
   severity: ['high', 'medium', 'low'],
   check: ['pass', 'fail', 'not_applicable', 'error'],
   secret: ['generic', 'runtime_env', 'api_token', 'password', 'certificate', 'ssh_key', 'database'],

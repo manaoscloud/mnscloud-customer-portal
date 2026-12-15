@@ -53,6 +53,7 @@ describe('Security portal page helpers', () => {
     expect(canAcceptRisk(null, finding('open'))).toBe(false);
     expect(stateKey('priority', 'P0')).toBe('security.states.priority.P0');
     expect(stateKey('finding', 'accepted_risk')).toBe('security.states.finding.accepted_risk');
+    expect(stateKey('finding', 'not_affected')).toBe('security.states.finding.not_affected');
   });
 
   it('lists the last 13 report months and bounds the acceptance to one year', () => {
