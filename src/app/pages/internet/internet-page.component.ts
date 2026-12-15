@@ -23,6 +23,8 @@ import {
   type CustomerPortalIspSubscriptionStatus,
   type CustomerPortalIspSuspensionResult,
   type CustomerPortalIspTrustUnlockResult,
+  type CustomerPortalIspUsage,
+  type CustomerPortalIspUsageGranularity,
   MAX_SUSPEND_START_AHEAD_DAYS,
   addLocalDays,
   buildSuspensionRequestBody,
@@ -42,6 +44,7 @@ import {
   trafficLabel,
 } from './internet.model';
 import { InternetService } from './internet.service';
+import { UsageChartComponent } from './usage-chart.component';
 import {
   SupportTicketDialogComponent,
   type SupportTicketDialogData,
@@ -56,6 +59,17 @@ type SubscriptionInvoicesState = {
   error: string | null;
   items: CustomerPortalIspInvoice[];
   total: number;
+};
+
+type SubscriptionUsageState = {
+  open: boolean;
+  loaded: boolean;
+  loading: boolean;
+  error: string | null;
+  granularity: CustomerPortalIspUsageGranularity;
+  selectedMonth: string;
+  availableMonths: string[];
+  data: CustomerPortalIspUsage | null;
 };
 
 type DiagnoseMetaLine = {
@@ -75,7 +89,7 @@ type DiagnoseOutcomeView = {
 
 @Component({
   selector: 'mcp-internet-page',
-  imports: [RouterLink, FormsModule, MatButtonModule, MatIconModule, TranslocoPipe],
+  imports: [RouterLink, FormsModule, MatButtonModule, MatIconModule, TranslocoPipe, UsageChartComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="page">
@@ -434,6 +448,119 @@ type DiagnoseOutcomeView = {
                 {{ 'internet.openTicketAction' | transloco }}
               </a>
             </div>
+
+            <section class="usage-section" [attr.data-usage-for]="sub.subscriptionUUID">
+              <button
+                type="button"
+                class="invoices-toggle"
+                data-testid="usage-toggle"
+                (click)="toggleUsage(sub.subscriptionUUID)"
+                [attr.aria-expanded]="getUsageState(sub.subscriptionUUID).open"
+              >
+                <span class="invoices-toggle-title">
+                  <mat-icon>bar_chart</mat-icon>
+                  <span>{{ 'internet.usage.title' | transloco }}</span>
+                </span>
+                <mat-icon>
+                  {{ getUsageState(sub.subscriptionUUID).open ? 'expand_less' : 'expand_more' }}
+                </mat-icon>
+              </button>
+
+              @if (getUsageState(sub.subscriptionUUID); as uState) {
+                @if (uState.open) {
+                  <div class="usage-panel">
+                    <div class="usage-toolbar">
+                      <div class="usage-granularity" role="group" [attr.aria-label]="'internet.usage.granularityLabel' | transloco">
+                        <button
+                          matButton="outlined"
+                          type="button"
+                          data-testid="usage-granularity-month"
+                          [class.usage-btn-active]="uState.granularity === 'month'"
+                          [attr.aria-pressed]="uState.granularity === 'month'"
+                          [disabled]="uState.loading"
+                          (click)="setUsageGranularity(sub.subscriptionUUID, 'month')"
+                        >
+                          {{ 'internet.usage.months' | transloco }}
+                        </button>
+                        <button
+                          matButton="outlined"
+                          type="button"
+                          data-testid="usage-granularity-day"
+                          [class.usage-btn-active]="uState.granularity === 'day'"
+                          [attr.aria-pressed]="uState.granularity === 'day'"
+                          [disabled]="uState.loading"
+                          (click)="setUsageGranularity(sub.subscriptionUUID, 'day')"
+                        >
+                          {{ 'internet.usage.days' | transloco }}
+                        </button>
+                      </div>
+
+                      @if (uState.granularity === 'day' && uState.availableMonths.length > 0) {
+                        <label class="usage-month-select">
+                          <span>{{ 'internet.usage.monthSelectLabel' | transloco }}</span>
+                          <select
+                            data-testid="usage-month-select"
+                            [ngModel]="uState.selectedMonth"
+                            (ngModelChange)="selectUsageMonth(sub.subscriptionUUID, $event)"
+                            [disabled]="uState.loading"
+                          >
+                            @for (m of uState.availableMonths; track m) {
+                              <option [value]="m">{{ m }}</option>
+                            }
+                          </select>
+                        </label>
+                      }
+                    </div>
+
+                    @if (uState.loading) {
+                      <p class="notices-empty" role="status" data-testid="usage-loading">
+                        {{ 'internet.usage.loading' | transloco }}
+                      </p>
+                    } @else if (uState.error; as errKey) {
+                      <div class="usage-error" role="alert" data-testid="usage-error">
+                        <span class="notices-error">{{ errKey | transloco }}</span>
+                        <button
+                          matButton="outlined"
+                          type="button"
+                          data-testid="usage-retry"
+                          (click)="retryUsage(sub.subscriptionUUID)"
+                        >
+                          {{ 'internet.usage.retry' | transloco }}
+                        </button>
+                      </div>
+                    } @else if (uState.data; as usage) {
+                      @if (usage.metricsAvailable === 0) {
+                        <p class="notices-empty" data-testid="usage-empty">
+                          {{ 'internet.usage.empty' | transloco }}
+                        </p>
+                      } @else {
+                        <div class="usage-totals" data-testid="usage-totals">
+                          <span>
+                            {{ 'internet.usage.totalDownload' | transloco }}:
+                            <strong>{{ traffic(usage.totalDownloadBytes) }}</strong>
+                          </span>
+                          <span>
+                            {{ 'internet.usage.totalUpload' | transloco }}:
+                            <strong>{{ traffic(usage.totalUploadBytes) }}</strong>
+                          </span>
+                        </div>
+                        <mcp-usage-chart
+                          [points]="usage.points"
+                          [granularity]="usage.granularity"
+                          [totalDownloadBytes]="usage.totalDownloadBytes"
+                          [totalUploadBytes]="usage.totalUploadBytes"
+                        />
+                        @if (usage.estimated === 1 || usage.granularity === 'day') {
+                          <p class="usage-estimate-note" data-testid="usage-estimate-note">
+                            {{ 'internet.usage.estimateNote' | transloco }}
+                          </p>
+                        }
+                      }
+                    }
+                  </div>
+                }
+              }
+            </section>
 
             <section class="invoices-section" [attr.data-invoices-for]="sub.subscriptionUUID">
               <button
@@ -1449,11 +1576,66 @@ type DiagnoseOutcomeView = {
       font-size: 13px;
       font-weight: 500;
     }
-    .invoices-section {
+    .invoices-section,
+    .usage-section {
       border-top: 1px solid var(--mat-sys-outline-variant);
       padding-top: 12px;
       display: grid;
       gap: 10px;
+    }
+    .usage-panel {
+      display: grid;
+      gap: 12px;
+      padding: 4px 0;
+    }
+    .usage-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .usage-granularity {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .usage-btn-active {
+      background: var(--mat-sys-secondary-container, #e0f2fe);
+      color: var(--mat-sys-on-secondary-container, #0c4a6e);
+      border-color: var(--mat-sys-primary, #2563eb);
+    }
+    .usage-month-select {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .usage-month-select select {
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      background: var(--surface, #fff);
+      color: inherit;
+      font: inherit;
+    }
+    .usage-totals {
+      display: flex;
+      gap: 20px;
+      flex-wrap: wrap;
+      font-size: 13px;
+    }
+    .usage-estimate-note {
+      margin: 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .usage-error {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
     }
     .invoices-toggle {
       display: flex;
@@ -1623,6 +1805,7 @@ export class InternetPageComponent {
   readonly notices = signal<Record<string, CustomerPortalIspNotice[]>>({});
   readonly noticesError = signal<Record<string, boolean>>({});
   readonly invoicesState = signal<Record<string, SubscriptionInvoicesState>>({});
+  readonly usageState = signal<Record<string, SubscriptionUsageState>>({});
   readonly reissuingPayment = signal<string | null>(null);
   readonly loading = signal(false);
   readonly error = signal(false);
@@ -2075,6 +2258,134 @@ export class InternetPageComponent {
 
   isInvoicePayable(invoice: CustomerPortalIspInvoice): boolean {
     return invoice.status === 'open' || invoice.status === 'overdue';
+  }
+
+  getUsageState(uuid: string): SubscriptionUsageState {
+    return (
+      this.usageState()[uuid] ?? {
+        open: false,
+        loaded: false,
+        loading: false,
+        error: null,
+        granularity: 'month',
+        selectedMonth: '',
+        availableMonths: [],
+        data: null,
+      }
+    );
+  }
+
+  toggleUsage(uuid: string): void {
+    const current = this.getUsageState(uuid);
+    const nextOpen = !current.open;
+    this.usageState.update((prev) => ({
+      ...prev,
+      [uuid]: { ...current, open: nextOpen },
+    }));
+    if (nextOpen && !current.loaded && !current.loading) {
+      void this.loadUsage(uuid);
+    }
+  }
+
+  setUsageGranularity(uuid: string, granularity: CustomerPortalIspUsageGranularity): void {
+    const current = this.getUsageState(uuid);
+    if (current.granularity === granularity && current.loaded && !current.error) return;
+    const month =
+      granularity === 'day'
+        ? current.selectedMonth || current.availableMonths.at(-1) || this.currentUtcMonth()
+        : current.selectedMonth;
+    this.usageState.update((prev) => ({
+      ...prev,
+      [uuid]: { ...current, granularity, selectedMonth: month },
+    }));
+    void this.loadUsage(uuid, granularity, granularity === 'day' ? month : undefined);
+  }
+
+  selectUsageMonth(uuid: string, month: string): void {
+    const current = this.getUsageState(uuid);
+    this.usageState.update((prev) => ({
+      ...prev,
+      [uuid]: { ...current, granularity: 'day', selectedMonth: month },
+    }));
+    void this.loadUsage(uuid, 'day', month);
+  }
+
+  retryUsage(uuid: string): void {
+    const current = this.getUsageState(uuid);
+    const month = current.granularity === 'day' ? current.selectedMonth || undefined : undefined;
+    void this.loadUsage(uuid, current.granularity, month);
+  }
+
+  private async loadUsage(
+    uuid: string,
+    granularity?: CustomerPortalIspUsageGranularity,
+    month?: string,
+  ): Promise<void> {
+    const current = this.getUsageState(uuid);
+    const targetGranularity = granularity ?? current.granularity;
+    const targetMonth = targetGranularity === 'day' ? month ?? (current.selectedMonth || undefined) : undefined;
+    this.usageState.update((prev) => ({
+      ...prev,
+      [uuid]: {
+        ...current,
+        open: true,
+        granularity: targetGranularity,
+        loading: true,
+        error: null,
+      },
+    }));
+    try {
+      const result = await this.internetService.usage(uuid, targetGranularity, targetMonth);
+      const latest = this.getUsageState(uuid);
+      const monthsFromPoints =
+        result.granularity === 'month' && result.points.length > 0
+          ? result.points.map((p) => p.period)
+          : latest.availableMonths.length > 0
+            ? latest.availableMonths
+            : this.recentUtcMonths();
+      const selectedMonth =
+        result.month ?? (latest.selectedMonth || monthsFromPoints.at(-1) || this.currentUtcMonth());
+      this.usageState.update((prev) => ({
+        ...prev,
+        [uuid]: {
+          ...latest,
+          loaded: true,
+          loading: false,
+          error: null,
+          granularity: result.granularity,
+          selectedMonth,
+          availableMonths: monthsFromPoints,
+          data: result,
+        },
+      }));
+    } catch (err) {
+      const latest = this.getUsageState(uuid);
+      this.usageState.update((prev) => ({
+        ...prev,
+        [uuid]: {
+          ...latest,
+          loading: false,
+          error: mapIspPortalErrorKey(err, 'internet.usage.error'),
+        },
+      }));
+    }
+  }
+
+  private currentUtcMonth(): string {
+    const now = new Date();
+    const y = now.getUTCFullYear();
+    const m = String(now.getUTCMonth() + 1).padStart(2, '0');
+    return `${y}-${m}`;
+  }
+
+  private recentUtcMonths(): string[] {
+    const now = new Date();
+    const months: string[] = [];
+    for (let offset = 11; offset >= 0; offset--) {
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - offset, 1));
+      months.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`);
+    }
+    return months;
   }
 
   getInvoicesState(uuid: string): SubscriptionInvoicesState {

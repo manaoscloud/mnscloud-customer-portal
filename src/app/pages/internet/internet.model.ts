@@ -226,6 +226,26 @@ export type CustomerPortalIspDiagnose = {
   canOpenTicket: number;
 };
 
+export type CustomerPortalIspUsageGranularity = 'month' | 'day';
+
+export type CustomerPortalIspUsagePoint = {
+  period: string;
+  downloadBytes: number;
+  uploadBytes: number;
+};
+
+export type CustomerPortalIspUsage = {
+  subscriptionUUID: string;
+  subscriptionID: string;
+  granularity: CustomerPortalIspUsageGranularity;
+  month: string | null;
+  metricsAvailable: number;
+  estimated: number;
+  points: CustomerPortalIspUsagePoint[];
+  totalDownloadBytes: number;
+  totalUploadBytes: number;
+};
+
 const KNOWN_ISP_PORTAL_ERRORS: ReadonlyMap<string, string> = new Map([
   ['ISP portal suspension is disabled', 'internet.errors.portalSuspensionDisabled'],
   ['ISP portal suspension is not available', 'internet.errors.portalSuspensionNotAvailable'],
@@ -238,6 +258,7 @@ const KNOWN_ISP_PORTAL_ERRORS: ReadonlyMap<string, string> = new Map([
   ['ISP hold is already closed', 'internet.errors.suspensionAlreadyClosed'],
   ['ISP billing notice period not elapsed', 'internet.errors.billingNoticeNotElapsed'],
   ['ISP subscription has no billing overdue', 'internet.errors.noBillingOverdue'],
+  ['Invalid ISP usage period', 'internet.errors.invalidUsagePeriod'],
   ['ISP trust unlock is disabled', 'internet.errors.trustUnlockDisabled'],
   ['ISP trust unlock requires a dunning block', 'internet.errors.trustUnlockRequiresDunning'],
   ['ISP trust unlock is already active', 'internet.errors.trustUnlockAlreadyActive'],
