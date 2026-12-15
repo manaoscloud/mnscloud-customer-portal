@@ -205,7 +205,7 @@ export class UsageChartComponent {
   readonly padRight = PAD_RIGHT;
 
   readonly maxBytes = computed(() => {
-    const pts = this.points();
+    const pts = this.points() ?? [];
     let max = 0;
     for (const p of pts) {
       if (p.downloadBytes > max) max = p.downloadBytes;
@@ -224,7 +224,7 @@ export class UsageChartComponent {
   });
 
   readonly bars = computed<ChartBar[]>(() => {
-    const pts = this.points();
+    const pts = this.points() ?? [];
     const gran = this.granularity();
     const n = pts.length;
     if (n === 0) return [];

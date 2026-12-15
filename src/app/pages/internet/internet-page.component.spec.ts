@@ -1492,6 +1492,7 @@ describe('InternetPageComponent', () => {
       expect(el.querySelector('[data-testid="usage-loading"]')).toBeTruthy();
 
       rejectFirst(new ApiError('Invalid ISP usage period', 400));
+      await new Promise((resolve) => setTimeout(resolve, 0));
       await fixture.whenStable();
       fixture.detectChanges();
 

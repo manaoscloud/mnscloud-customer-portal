@@ -452,7 +452,7 @@ type DiagnoseOutcomeView = {
             <section class="usage-section" [attr.data-usage-for]="sub.subscriptionUUID">
               <button
                 type="button"
-                class="invoices-toggle"
+                class="usage-toggle"
                 data-testid="usage-toggle"
                 (click)="toggleUsage(sub.subscriptionUUID)"
                 [attr.aria-expanded]="getUsageState(sub.subscriptionUUID).open"
@@ -1637,7 +1637,8 @@ type DiagnoseOutcomeView = {
       gap: 12px;
       flex-wrap: wrap;
     }
-    .invoices-toggle {
+    .invoices-toggle,
+    .usage-toggle {
       display: flex;
       align-items: center;
       justify-content: space-between;
