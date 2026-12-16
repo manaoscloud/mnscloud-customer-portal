@@ -304,6 +304,11 @@ const FINDING_STATUSES = ['open', 'accepted_risk', 'fixed', 'not_affected', 'all
 const PERIOD_METRICS = ['opened', 'openedP0', 'fixed', 'fixedOnTime', 'fixedLate', 'accepted', 'riskExpired'];
 const CURRENT_METRICS = ['open', 'p0', 'p1', 'p2', 'p3', 'overdue', 'kev', 'acceptedRisks', 'notAffected'];
 
+/** Translation key for a finding-status filter option. */
+export function findingStatusKey(status: (typeof FINDING_STATUSES)[number]): string {
+  return status === 'all' ? 'security.all' : stateKey('finding', status);
+}
+
 /** The last 13 months (YYYY-MM), newest first, as the report accepts them. */
 /** Paragraphs of the report text published by the provider (blank lines split them). */
 export function paragraphs(text: string | null | undefined): string[] {
@@ -666,7 +671,7 @@ export function canRequestUnblock(account: SecurityAccount | null, block: Block)
                   <mat-label>{{ 'security.findingStatus' | transloco }}</mat-label>
                   <mat-select [value]="findingStatus()" (valueChange)="findingStatus.set($event); loadFindings(0)">
                     @for (status of findingStatuses; track status) {
-                      <mat-option [value]="status">{{ (status === 'all' ? 'security.all' : stateKey('finding', status)) | transloco }}</mat-option>
+                      <mat-option [value]="status">{{ findingStatusKey(status) | transloco }}</mat-option>
                     }
                   </mat-select>
                 </mat-form-field>
