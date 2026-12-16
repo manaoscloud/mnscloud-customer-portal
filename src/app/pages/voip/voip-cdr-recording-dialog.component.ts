@@ -67,6 +67,8 @@ export class VoipCdrRecordingDialogComponent implements OnDestroy {
   }
 
   private clearUrl() {
+    const currentUrl = this.url();
+    if (currentUrl) URL.revokeObjectURL(currentUrl);
     this.url.set('');
     this.data.url = '';
   }

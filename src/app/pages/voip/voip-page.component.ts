@@ -54,15 +54,18 @@ export type VoipExtension = {
 };
 
 export type VoipCdr = {
-  VcdUUID: string;
-  VcdDirection: string;
-  VcdSource: string;
-  VcdDestination: string;
-  VcdDurationSeconds: number;
-  VcdBillsec: number;
-  VcdDisposition: string;
-  VcdStartTime: string;
-  VcdEndTime: string | null;
+  CdrUUID: string;
+  VoipPabxAccountVpaUUID: string;
+  AccountName: string;
+  ExtensionNumber: string;
+  Direction: string;
+  CallerNumber: string;
+  CallerName: string | null;
+  DestinationNumber: string;
+  Status: string | null;
+  DurationSeconds: number;
+  BillSeconds: number;
+  StartedAt: string;
   HasRecording?: boolean | number;
 };
 
@@ -106,11 +109,6 @@ type CdrsResponse = {
   total?: number;
   limit?: number;
   offset?: number;
-};
-
-type RecordingUrlResponse = {
-  url?: string;
-  expiresAt?: string;
 };
 
 type NumbersResponse = {
@@ -540,18 +538,18 @@ function parseIsoDateOnly(value: string): Date | null {
                     </tr>
                   </thead>
                   <tbody>
-                    @for (cdr of cdrs(); track cdr.VcdUUID) {
+                    @for (cdr of cdrs(); track cdr.CdrUUID) {
                       <tr>
-                        <td [attr.data-label]="'voip.cdrDate' | transloco">{{ cdr.VcdStartTime | date: 'short' }}</td>
-                        <td [attr.data-label]="'voip.cdrSource' | transloco">{{ cdr.VcdSource }}</td>
-                        <td [attr.data-label]="'voip.cdrDestination' | transloco">{{ cdr.VcdDestination }}</td>
+                        <td [attr.data-label]="'voip.cdrDate' | transloco">{{ cdr.StartedAt | date: 'short' }}</td>
+                        <td [attr.data-label]="'voip.cdrSource' | transloco">{{ cdrSource(cdr) }}</td>
+                        <td [attr.data-label]="'voip.cdrDestination' | transloco">{{ cdr.DestinationNumber }}</td>
                         <td [attr.data-label]="'voip.cdrDirection' | transloco">
-                          <span class="badge">{{ cdr.VcdDirection }}</span>
+                          <span class="badge">{{ cdr.Direction }}</span>
                         </td>
-                        <td [attr.data-label]="'voip.cdrDuration' | transloco">{{ cdr.VcdBillsec }}s</td>
+                        <td [attr.data-label]="'voip.cdrDuration' | transloco">{{ cdr.DurationSeconds }}s</td>
                         <td [attr.data-label]="'voip.cdrDisposition' | transloco">
-                          <span class="badge" [class.badge-active]="cdr.VcdDisposition === 'ANSWERED'">
-                            {{ cdr.VcdDisposition }}
+                          <span class="badge" [class.badge-active]="cdr.Status?.toUpperCase() === 'ANSWERED'">
+                            {{ cdr.Status }}
                           </span>
                         </td>
                         @if (hasAnyRecording()) {
@@ -562,7 +560,7 @@ function parseIsoDateOnly(value: string): Date | null {
                                 <button
                                   matButton
                                   type="button"
-                                  [disabled]="busyRecordingUuid() === cdr.VcdUUID"
+                                  [disabled]="busyRecordingUuid() === cdr.CdrUUID"
                                   (click)="listenRecording(cdr)"
                                 >
                                   {{ 'voip.recording.listen' | transloco }}
@@ -570,7 +568,7 @@ function parseIsoDateOnly(value: string): Date | null {
                                 <button
                                   matButton
                                   type="button"
-                                  [disabled]="busyRecordingUuid() === cdr.VcdUUID"
+                                  [disabled]="busyRecordingUuid() === cdr.CdrUUID"
                                   (click)="downloadRecording(cdr)"
                                 >
                                   {{ 'voip.recording.download' | transloco }}
@@ -1413,40 +1411,42 @@ export class VoipPageComponent {
     return cdr.HasRecording === 1 || cdr.HasRecording === true;
   }
 
+  cdrSource(cdr: VoipCdr): string {
+    return cdr.CallerName ? `${cdr.CallerNumber} (${cdr.CallerName})` : cdr.CallerNumber;
+  }
+
   async listenRecording(cdr: VoipCdr) {
-    const url = await this.fetchRecordingUrl(cdr, 'play');
-    if (!url) return;
+    const blob = await this.fetchRecording(cdr, 'play');
+    if (!blob) return;
     const dialogData: CdrRecordingDialogData = {
-      url,
-      source: cdr.VcdSource,
-      destination: cdr.VcdDestination,
-      startedAt: cdr.VcdStartTime,
+      url: URL.createObjectURL(blob),
+      source: this.cdrSource(cdr),
+      destination: cdr.DestinationNumber,
+      startedAt: cdr.StartedAt,
     };
     await this.openDialog<void>(VoipCdrRecordingDialogComponent, {
       width: '420px',
       data: dialogData,
     });
-    dialogData.url = '';
   }
 
   async downloadRecording(cdr: VoipCdr) {
-    const url = await this.fetchRecordingUrl(cdr, 'download');
-    if (!url) return;
-    this.api.navigateTo(url);
+    const blob = await this.fetchRecording(cdr, 'download');
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `gravacao-${cdr.CdrUUID}.${recordingExtension(blob.type)}`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
-  private async fetchRecordingUrl(cdr: VoipCdr, action: 'play' | 'download'): Promise<string | null> {
-    this.busyRecordingUuid.set(cdr.VcdUUID);
+  private async fetchRecording(cdr: VoipCdr, action: 'play' | 'download'): Promise<Blob | null> {
+    this.busyRecordingUuid.set(cdr.CdrUUID);
     try {
-      const response = await this.api.get<ApiEnvelope<RecordingUrlResponse>>(
-        `customer-portal/voip/cdrs/${encodeURIComponent(cdr.VcdUUID)}/recording?action=${action}`
+      return await this.api.getBlob(
+        `customer-portal/voip/cdrs/${encodeURIComponent(cdr.CdrUUID)}/recording?action=${action}`
       );
-      const url = response.data?.url ?? '';
-      if (!url) {
-        this.notify('voip.recording.error');
-        return null;
-      }
-      return url;
     } catch (err) {
       this.notify(isUnavailableError(err) ? 'voip.recording.unavailable' : 'voip.recording.error');
       return null;
@@ -1555,4 +1555,13 @@ export class VoipPageComponent {
     const normalized = status.trim().toLowerCase();
     return normalized === 'completed';
   }
+}
+
+function recordingExtension(mime: string): string {
+  return ({
+    'audio/wav': 'wav',
+    'audio/mpeg': 'mp3',
+    'audio/ogg': 'ogg',
+    'audio/mp4': 'm4a',
+  } as Record<string, string>)[mime.toLowerCase()] ?? 'bin';
 }
