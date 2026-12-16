@@ -119,6 +119,17 @@ type PortabilityOrdersResponse = {
   items: VoipPortalPortabilityOrder[];
 };
 
+type PhoneStatusResponse = {
+  available?: boolean;
+  lineCount?: number;
+};
+
+type PhoneHandoffResponse = {
+  code?: string;
+  expiresIn?: number;
+  path?: string;
+};
+
 type SipPasswordResetResponse = {
   extensionUUID?: string;
   ExtensionUUID?: string;
@@ -246,6 +257,18 @@ function parseIsoDateOnly(value: string): Date | null {
           <h1>{{ 'voip.title' | transloco }}</h1>
           <p>{{ 'voip.description' | transloco }}</p>
         </div>
+        @if (phoneAvailable()) {
+          <button
+            matButton="filled"
+            type="button"
+            class="softphone-button"
+            [disabled]="openingPhone()"
+            (click)="openSoftphone()"
+          >
+            <mat-icon>headset_mic</mat-icon>
+            {{ 'voip.phone.open' | transloco }}
+          </button>
+        }
       </header>
 
       @if (error()) {
@@ -757,6 +780,13 @@ function parseIsoDateOnly(value: string): Date | null {
     </section>
   `,
   styles: [`
+    .page-header {
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .softphone-button {
+      flex: none;
+    }
     .accounts {
       display: grid;
       gap: 16px;
@@ -941,6 +971,9 @@ function parseIsoDateOnly(value: string): Date | null {
       background: var(--surface-container-low, rgba(0, 0, 0, 0.02));
     }
     @media (max-width: 600px) {
+      .softphone-button {
+        width: 100%;
+      }
       .details-header {
         align-items: flex-start;
       }
@@ -1039,6 +1072,8 @@ export class VoipPageComponent {
   readonly cdrsForbidden = signal(false);
   readonly numbersForbidden = signal(false);
   readonly portabilityForbidden = signal(false);
+  readonly phoneAvailable = signal(false);
+  readonly openingPhone = signal(false);
 
   constructor() {
     void this.loadAccounts();
@@ -1052,6 +1087,7 @@ export class VoipPageComponent {
         this.fetchAccounts(),
         this.loadNumbers(),
         this.loadPortabilityOrders(),
+        this.loadPhoneStatus(),
       ]);
       this.ensureValidActiveTab();
     } catch {
@@ -1501,6 +1537,46 @@ export class VoipPageComponent {
       }
     } finally {
       this.loadingNumbers.set(false);
+    }
+  }
+
+  async loadPhoneStatus() {
+    try {
+      const response = await this.api.get<ApiEnvelope<PhoneStatusResponse>>('customer-portal/voip/phone');
+      this.phoneAvailable.set(Boolean(response.data?.available));
+    } catch {
+      this.phoneAvailable.set(false);
+    }
+  }
+
+  async openSoftphone() {
+    if (this.openingPhone()) return;
+    this.openingPhone.set(true);
+    const win = window.open('', '_blank');
+    try {
+      const response = await this.api.post<ApiEnvelope<PhoneHandoffResponse>>(
+        'customer-portal/voip/phone/handoffs',
+        {}
+      );
+      const code = response.data?.code?.trim();
+      const path = response.data?.path?.trim() || '/phoneweb/';
+      if (!code) {
+        win?.close();
+        this.notify('voip.phone.error');
+        return;
+      }
+      const targetUrl = new URL(`${path}#handoff=${encodeURIComponent(code)}`, window.location.origin).href;
+      if (win) {
+        win.opener = null;
+        win.location.href = targetUrl;
+      } else {
+        this.api.navigateTo(targetUrl);
+      }
+    } catch (err) {
+      win?.close();
+      this.notify(isUnavailableError(err) ? 'voip.phone.unavailable' : 'voip.phone.error');
+    } finally {
+      this.openingPhone.set(false);
     }
   }
 
