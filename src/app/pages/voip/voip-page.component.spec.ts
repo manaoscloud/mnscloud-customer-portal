@@ -15,12 +15,15 @@ import {
   type CallForwardPolicy,
   VoipCallForwardDialogComponent,
 } from './voip-call-forward-dialog.component';
-import { VoipPageComponent } from './voip-page.component';
+import { VoipCdrRecordingDialogComponent } from './voip-cdr-recording-dialog.component';
+import { VoipPageComponent, type VoipCdr } from './voip-page.component';
 
 describe('VoipPageComponent', () => {
   let apiGet: ReturnType<typeof vi.fn>;
+  let apiGetBlob: ReturnType<typeof vi.fn>;
   let apiPost: ReturnType<typeof vi.fn>;
   let apiPut: ReturnType<typeof vi.fn>;
+  let apiNavigateTo: ReturnType<typeof vi.fn>;
   let dialogOpen: ReturnType<typeof vi.fn>;
   let snackOpen: ReturnType<typeof vi.fn>;
 
@@ -42,6 +45,23 @@ describe('VoipPageComponent', () => {
     VpeCallerIdName: 'Alice',
     CanManage: 1,
     VmEnabled: 1,
+    ...overrides,
+  });
+
+  const baseCdr = (overrides: Record<string, unknown> = {}): VoipCdr => ({
+    CdrUUID: 'cdr-1',
+    VoipPabxAccountVpaUUID: 'account-1',
+    AccountName: 'PABX Head Office',
+    ExtensionNumber: '1000',
+    Direction: 'inbound',
+    CallerNumber: '11988887777',
+    CallerName: null,
+    DestinationNumber: '1000',
+    Status: 'ANSWERED',
+    DurationSeconds: 45,
+    BillSeconds: 42,
+    StartedAt: '2026-11-05T12:00:00Z',
+    HasRecording: 0,
     ...overrides,
   });
 
@@ -71,19 +91,7 @@ describe('VoipPageComponent', () => {
           total: 1,
           limit: 25,
           offset: 0,
-          items: [
-            {
-              VcdUUID: 'cdr-1',
-              VcdDirection: 'inbound',
-              VcdSource: '11988887777',
-              VcdDestination: '1000',
-              VcdDurationSeconds: 45,
-              VcdBillsec: 42,
-              VcdDisposition: 'ANSWERED',
-              VcdStartTime: '2026-11-05T12:00:00Z',
-              VcdEndTime: '2026-11-05T12:00:45Z',
-            },
-          ],
+          items: [baseCdr()],
         },
       },
       numbers: {
@@ -165,10 +173,14 @@ describe('VoipPageComponent', () => {
 
   beforeEach(() => {
     apiGet = vi.fn();
+    apiGetBlob = vi.fn();
     apiPost = vi.fn();
     apiPut = vi.fn();
+    apiNavigateTo = vi.fn();
     dialogOpen = vi.fn().mockReturnValue({ afterClosed: () => of(undefined) });
     snackOpen = vi.fn();
+    URL.createObjectURL = vi.fn(() => 'blob:recording');
+    URL.revokeObjectURL = vi.fn();
 
     TestBed.configureTestingModule({
       imports: [
@@ -180,7 +192,7 @@ describe('VoipPageComponent', () => {
         }),
       ],
       providers: [
-        { provide: ApiService, useValue: { get: apiGet, post: apiPost, put: apiPut } },
+        { provide: ApiService, useValue: { get: apiGet, getBlob: apiGetBlob, post: apiPost, put: apiPut, navigateTo: apiNavigateTo } },
         { provide: MatDialog, useValue: { open: dialogOpen } },
         { provide: MatSnackBar, useValue: { open: snackOpen } },
       ],
@@ -208,7 +220,7 @@ describe('VoipPageComponent', () => {
 
     expect(comp.activeTab()).toBe('cdrs');
     expect(comp.cdrs().length).toBe(1);
-    expect(comp.cdrs()[0].VcdSource).toBe('11988887777');
+    expect(comp.cdrs()[0].CallerNumber).toBe('11988887777');
   });
 
   it('switches to Numbers tab and renders assigned numbers and destinations', async () => {
@@ -550,6 +562,73 @@ describe('VoipPageComponent', () => {
     expect(pagedQuery.get('from')).toBe(new Date(2026, 11, 1, 0, 0, 0).toISOString());
     expect(pagedQuery.get('to')).toBe(new Date(2026, 11, 11, 0, 0, 0).toISOString());
   });
+
+  async function openCallsTabWithCdrs(items: VoipCdr[]) {
+    const fixture = await createFixture({
+      cdrs: { data: { total: items.length, limit: 25, offset: 0, items } },
+    });
+    const comp = fixture.componentInstance;
+    comp.setTab('cdrs');
+    await settle(fixture);
+    return fixture;
+  }
+
+  it('shows recording actions only for CDRs with HasRecording=1 and does not fetch links on load', async () => {
+    const fixture = await openCallsTabWithCdrs([
+      baseCdr({ CdrUUID: 'cdr-rec', HasRecording: 1 }),
+      baseCdr({ CdrUUID: 'cdr-plain', HasRecording: 0 }),
+    ]);
+
+    const el = fixture.nativeElement as HTMLElement;
+    const recordingActions = el.querySelectorAll('.cdr-recording-actions');
+    expect(recordingActions.length).toBe(1);
+    expect(el.textContent).toContain('Listen');
+    expect(el.textContent).toContain('Download');
+    expect(apiGet).not.toHaveBeenCalledWith(expect.stringContaining('/recording'));
+  });
+
+  it('fetches play bytes on listen and opens an audio dialog', async () => {
+    const cdr = baseCdr({ CdrUUID: 'cdr-rec', HasRecording: 1 });
+    const fixture = await openCallsTabWithCdrs([cdr]);
+    apiGetBlob.mockResolvedValueOnce(new Blob(['audio'], { type: 'audio/wav' }));
+
+    await fixture.componentInstance.listenRecording(cdr);
+
+    expect(apiGetBlob).toHaveBeenCalledWith('customer-portal/voip/cdrs/cdr-rec/recording?action=play');
+    expect(dialogOpen).toHaveBeenCalledWith(
+      VoipCdrRecordingDialogComponent,
+      expect.objectContaining({
+        data: expect.objectContaining({
+          url: 'blob:recording',
+          source: '11988887777',
+          destination: '1000',
+        }),
+      }),
+    );
+  });
+
+  it('fetches download bytes and downloads them with a generated filename', async () => {
+    const cdr = baseCdr({ CdrUUID: 'cdr-rec', HasRecording: 1 });
+    const fixture = await openCallsTabWithCdrs([cdr]);
+    apiGetBlob.mockResolvedValueOnce(new Blob(['audio'], { type: 'audio/mpeg' }));
+
+    await fixture.componentInstance.downloadRecording(cdr);
+
+    expect(apiGetBlob).toHaveBeenCalledWith('customer-portal/voip/cdrs/cdr-rec/recording?action=download');
+    expect(apiNavigateTo).not.toHaveBeenCalled();
+  });
+
+  it('shows unavailable toast on 404 when fetching recording bytes', async () => {
+    const cdr = baseCdr({ CdrUUID: 'cdr-rec', HasRecording: 1 });
+    const fixture = await openCallsTabWithCdrs([cdr]);
+    apiGetBlob.mockRejectedValueOnce(unavailable());
+
+    await fixture.componentInstance.listenRecording(cdr);
+
+    expect(snackOpen).toHaveBeenCalledWith('Recording unavailable', 'OK', { duration: 6000 });
+    expect(dialogOpen).not.toHaveBeenCalled();
+    expect(apiNavigateTo).not.toHaveBeenCalled();
+  });
 });
 
 describe('VoIP extension dialogs', () => {
@@ -706,5 +785,25 @@ describe('VoIP extension dialogs', () => {
 
     await comp.submit();
     expect(close).toHaveBeenCalledWith('unavailable');
+  });
+
+  it('renders audio controls and revokes the object URL on close', () => {
+    const data = {
+      url: 'blob:recording',
+      source: '11988887777',
+      destination: '1000',
+      startedAt: '2026-11-05T12:00:00Z',
+    };
+    const { fixture, close } = setupDialogTest(VoipCdrRecordingDialogComponent, data);
+    const audio = (fixture.nativeElement as HTMLElement).querySelector('audio');
+    expect(audio).not.toBeNull();
+    expect(audio?.hasAttribute('controls')).toBe(true);
+    expect(audio?.getAttribute('src')).toBe('blob:recording');
+
+    fixture.componentInstance.close();
+    expect(fixture.componentInstance.url()).toBe('');
+    expect(data.url).toBe('');
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:recording');
+    expect(close).toHaveBeenCalled();
   });
 });

@@ -22,6 +22,10 @@ import {
   type CallForwardSavePayload,
   VoipCallForwardDialogComponent,
 } from './voip-call-forward-dialog.component';
+import {
+  type CdrRecordingDialogData,
+  VoipCdrRecordingDialogComponent,
+} from './voip-cdr-recording-dialog.component';
 
 export type VoipAccount = {
   VpaUUID: string;
@@ -50,15 +54,19 @@ export type VoipExtension = {
 };
 
 export type VoipCdr = {
-  VcdUUID: string;
-  VcdDirection: string;
-  VcdSource: string;
-  VcdDestination: string;
-  VcdDurationSeconds: number;
-  VcdBillsec: number;
-  VcdDisposition: string;
-  VcdStartTime: string;
-  VcdEndTime: string | null;
+  CdrUUID: string;
+  VoipPabxAccountVpaUUID: string;
+  AccountName: string;
+  ExtensionNumber: string;
+  Direction: string;
+  CallerNumber: string;
+  CallerName: string | null;
+  DestinationNumber: string;
+  Status: string | null;
+  DurationSeconds: number;
+  BillSeconds: number;
+  StartedAt: string;
+  HasRecording?: boolean | number;
 };
 
 export type VoipPortalNumber = {
@@ -524,23 +532,53 @@ function parseIsoDateOnly(value: string): Date | null {
                       <th>{{ 'voip.cdrDirection' | transloco }}</th>
                       <th>{{ 'voip.cdrDuration' | transloco }}</th>
                       <th>{{ 'voip.cdrDisposition' | transloco }}</th>
+                      @if (hasAnyRecording()) {
+                        <th>{{ 'voip.cdrRecording' | transloco }}</th>
+                      }
                     </tr>
                   </thead>
                   <tbody>
-                    @for (cdr of cdrs(); track cdr.VcdUUID) {
+                    @for (cdr of cdrs(); track cdr.CdrUUID) {
                       <tr>
-                        <td [attr.data-label]="'voip.cdrDate' | transloco">{{ cdr.VcdStartTime | date: 'short' }}</td>
-                        <td [attr.data-label]="'voip.cdrSource' | transloco">{{ cdr.VcdSource }}</td>
-                        <td [attr.data-label]="'voip.cdrDestination' | transloco">{{ cdr.VcdDestination }}</td>
+                        <td [attr.data-label]="'voip.cdrDate' | transloco">{{ cdr.StartedAt | date: 'short' }}</td>
+                        <td [attr.data-label]="'voip.cdrSource' | transloco">{{ cdrSource(cdr) }}</td>
+                        <td [attr.data-label]="'voip.cdrDestination' | transloco">{{ cdr.DestinationNumber }}</td>
                         <td [attr.data-label]="'voip.cdrDirection' | transloco">
-                          <span class="badge">{{ cdr.VcdDirection }}</span>
+                          <span class="badge">{{ cdr.Direction }}</span>
                         </td>
-                        <td [attr.data-label]="'voip.cdrDuration' | transloco">{{ cdr.VcdBillsec }}s</td>
+                        <td [attr.data-label]="'voip.cdrDuration' | transloco">{{ cdr.DurationSeconds }}s</td>
                         <td [attr.data-label]="'voip.cdrDisposition' | transloco">
-                          <span class="badge" [class.badge-active]="cdr.VcdDisposition === 'ANSWERED'">
-                            {{ cdr.VcdDisposition }}
+                          <span class="badge" [class.badge-active]="cdr.Status?.toUpperCase() === 'ANSWERED'">
+                            {{ cdr.Status }}
                           </span>
                         </td>
+                        @if (hasAnyRecording()) {
+                          <td class="actions-cell" [attr.data-label]="'voip.cdrRecording' | transloco">
+                            @if (hasRecording(cdr)) {
+                              <div class="cdr-recording-actions">
+                                <mat-icon class="recording-icon" aria-hidden="true">mic</mat-icon>
+                                <button
+                                  matButton
+                                  type="button"
+                                  [disabled]="busyRecordingUuid() === cdr.CdrUUID"
+                                  (click)="listenRecording(cdr)"
+                                >
+                                  {{ 'voip.recording.listen' | transloco }}
+                                </button>
+                                <button
+                                  matButton
+                                  type="button"
+                                  [disabled]="busyRecordingUuid() === cdr.CdrUUID"
+                                  (click)="downloadRecording(cdr)"
+                                >
+                                  {{ 'voip.recording.download' | transloco }}
+                                </button>
+                              </div>
+                            } @else {
+                              <span class="muted">—</span>
+                            }
+                          </td>
+                        }
                       </tr>
                     }
                   </tbody>
@@ -822,6 +860,18 @@ function parseIsoDateOnly(value: string): Date | null {
       flex-wrap: wrap;
       gap: 4px;
     }
+    .cdr-recording-actions {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+    }
+    .recording-icon {
+      font-size: 18px;
+      width: 18px;
+      height: 18px;
+      color: var(--primary, #1976d2);
+    }
     .cdr-filters {
       display: flex;
       flex-wrap: wrap;
@@ -940,7 +990,7 @@ function parseIsoDateOnly(value: string): Date | null {
         text-align: left;
         flex-shrink: 0;
       }
-      .ext-actions {
+      .ext-actions, .cdr-recording-actions {
         justify-content: flex-end;
       }
     }
@@ -963,6 +1013,10 @@ export class VoipPageComponent {
   readonly busyExtensionUuid = signal<string | null>(null);
 
   readonly cdrs = signal<VoipCdr[]>([]);
+  readonly hasAnyRecording = computed(() =>
+    this.cdrs().some((cdr) => this.hasRecording(cdr))
+  );
+  readonly busyRecordingUuid = signal<string | null>(null);
   readonly cdrPeriod = signal<CdrPeriodPreset>('30d');
   readonly cdrCustomFrom = signal(formatLocalDate(addLocalDays(new Date(), -29)));
   readonly cdrCustomTo = signal(formatLocalDate(new Date()));
@@ -1353,6 +1407,54 @@ export class VoipPageComponent {
     return localCdrRange(fromDate, toDate);
   }
 
+  hasRecording(cdr: VoipCdr): boolean {
+    return cdr.HasRecording === 1 || cdr.HasRecording === true;
+  }
+
+  cdrSource(cdr: VoipCdr): string {
+    return cdr.CallerName ? `${cdr.CallerNumber} (${cdr.CallerName})` : cdr.CallerNumber;
+  }
+
+  async listenRecording(cdr: VoipCdr) {
+    const blob = await this.fetchRecording(cdr, 'play');
+    if (!blob) return;
+    const dialogData: CdrRecordingDialogData = {
+      url: URL.createObjectURL(blob),
+      source: this.cdrSource(cdr),
+      destination: cdr.DestinationNumber,
+      startedAt: cdr.StartedAt,
+    };
+    await this.openDialog<void>(VoipCdrRecordingDialogComponent, {
+      width: '420px',
+      data: dialogData,
+    });
+  }
+
+  async downloadRecording(cdr: VoipCdr) {
+    const blob = await this.fetchRecording(cdr, 'download');
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `gravacao-${cdr.CdrUUID}.${recordingExtension(blob.type)}`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+
+  private async fetchRecording(cdr: VoipCdr, action: 'play' | 'download'): Promise<Blob | null> {
+    this.busyRecordingUuid.set(cdr.CdrUUID);
+    try {
+      return await this.api.getBlob(
+        `customer-portal/voip/cdrs/${encodeURIComponent(cdr.CdrUUID)}/recording?action=${action}`
+      );
+    } catch (err) {
+      this.notify(isUnavailableError(err) ? 'voip.recording.unavailable' : 'voip.recording.error');
+      return null;
+    } finally {
+      this.busyRecordingUuid.set(null);
+    }
+  }
+
   async loadCdrs(accountUUID: string, offset = this.cdrOffset()) {
     const range = this.resolveCdrRange();
     if (!range) return;
@@ -1453,4 +1555,13 @@ export class VoipPageComponent {
     const normalized = status.trim().toLowerCase();
     return normalized === 'completed';
   }
+}
+
+function recordingExtension(mime: string): string {
+  return ({
+    'audio/wav': 'wav',
+    'audio/mpeg': 'mp3',
+    'audio/ogg': 'ogg',
+    'audio/mp4': 'm4a',
+  } as Record<string, string>)[mime.toLowerCase()] ?? 'bin';
 }
