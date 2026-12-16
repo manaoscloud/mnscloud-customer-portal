@@ -7,11 +7,16 @@ import { InternetService } from './internet.service';
 
 describe('InternetService', () => {
   const apiGet = vi.fn();
+  const apiPost = vi.fn();
 
   beforeEach(() => {
     apiGet.mockReset();
+    apiPost.mockReset();
     TestBed.configureTestingModule({
-      providers: [InternetService, { provide: ApiService, useValue: { get: apiGet } }],
+      providers: [
+        InternetService,
+        { provide: ApiService, useValue: { get: apiGet, post: apiPost } },
+      ],
     });
   });
 
@@ -56,5 +61,65 @@ describe('InternetService', () => {
 
     expect(apiGet).toHaveBeenCalledWith(expectedPath);
     expect(result).toEqual(sample);
+  });
+
+  it('lists subscription requests from items envelope or raw array', async () => {
+    const sample = [
+      {
+        requestUUID: 'req-1',
+        kind: 'address',
+        status: 'pending',
+        protocolCode: '20261215-0001',
+        requested: { street: 'Rua Nova', number: '42', district: 'Centro', city: 'SP', state: 'SP', zip: '01001000' },
+        decisionNote: null,
+        dateCreated: '2026-12-15T10:00:00Z',
+        dateDecided: null,
+      },
+    ];
+    apiGet.mockResolvedValueOnce({ data: { items: sample } }).mockResolvedValueOnce({ data: sample });
+    const service = TestBed.inject(InternetService);
+
+    expect(await service.listRequests('sub-1')).toEqual(sample);
+    expect(apiGet).toHaveBeenCalledWith('customer-portal/isp/subscriptions/sub-1/requests');
+    expect(await service.listRequests('sub-1')).toEqual(sample);
+  });
+
+  it('creates an address or contact request and unwraps the created item', async () => {
+    const created = {
+      requestUUID: 'req-2',
+      kind: 'contact',
+      status: 'pending',
+      protocolCode: '20261215-0002',
+      workOrderUUID: null,
+      dateCreated: '2026-12-15T11:00:00Z',
+    };
+    apiPost.mockResolvedValueOnce({ data: { item: created } }).mockResolvedValueOnce({ data: created });
+    const service = TestBed.inject(InternetService);
+
+    const body = { kind: 'contact' as const, contact: { email: 'user@example.com' } };
+    const first = await service.createRequest('sub-1', body);
+    expect(apiPost).toHaveBeenCalledWith('customer-portal/isp/subscriptions/sub-1/requests', body);
+    expect(first).toEqual(created);
+
+    const second = await service.createRequest('sub-1', body);
+    expect(second).toEqual(created);
+  });
+
+  it('lists subscription work orders from items envelope or raw array', async () => {
+    const sample = [
+      {
+        workOrderUUID: 'wo-1',
+        kind: 'ADDRESS_CHANGE',
+        status: 'OPEN',
+        scheduledAt: null,
+        dateCreated: '2026-12-15T10:00:00Z',
+      },
+    ];
+    apiGet.mockResolvedValueOnce({ data: { items: sample } }).mockResolvedValueOnce({ data: sample });
+    const service = TestBed.inject(InternetService);
+
+    expect(await service.listWorkOrders('sub-1')).toEqual(sample);
+    expect(apiGet).toHaveBeenCalledWith('customer-portal/isp/subscriptions/sub-1/work-orders');
+    expect(await service.listWorkOrders('sub-1')).toEqual(sample);
   });
 });
