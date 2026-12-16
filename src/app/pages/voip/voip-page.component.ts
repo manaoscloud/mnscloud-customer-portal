@@ -22,6 +22,10 @@ import {
   type CallForwardSavePayload,
   VoipCallForwardDialogComponent,
 } from './voip-call-forward-dialog.component';
+import {
+  type CdrRecordingDialogData,
+  VoipCdrRecordingDialogComponent,
+} from './voip-cdr-recording-dialog.component';
 
 export type VoipAccount = {
   VpaUUID: string;
@@ -59,6 +63,7 @@ export type VoipCdr = {
   VcdDisposition: string;
   VcdStartTime: string;
   VcdEndTime: string | null;
+  HasRecording?: boolean | number;
 };
 
 export type VoipPortalNumber = {
@@ -101,6 +106,11 @@ type CdrsResponse = {
   total?: number;
   limit?: number;
   offset?: number;
+};
+
+type RecordingUrlResponse = {
+  url?: string;
+  expiresAt?: string;
 };
 
 type NumbersResponse = {
@@ -524,6 +534,9 @@ function parseIsoDateOnly(value: string): Date | null {
                       <th>{{ 'voip.cdrDirection' | transloco }}</th>
                       <th>{{ 'voip.cdrDuration' | transloco }}</th>
                       <th>{{ 'voip.cdrDisposition' | transloco }}</th>
+                      @if (hasAnyRecording()) {
+                        <th>{{ 'voip.cdrRecording' | transloco }}</th>
+                      }
                     </tr>
                   </thead>
                   <tbody>
@@ -541,6 +554,33 @@ function parseIsoDateOnly(value: string): Date | null {
                             {{ cdr.VcdDisposition }}
                           </span>
                         </td>
+                        @if (hasAnyRecording()) {
+                          <td class="actions-cell" [attr.data-label]="'voip.cdrRecording' | transloco">
+                            @if (hasRecording(cdr)) {
+                              <div class="cdr-recording-actions">
+                                <mat-icon class="recording-icon" aria-hidden="true">mic</mat-icon>
+                                <button
+                                  matButton
+                                  type="button"
+                                  [disabled]="busyRecordingUuid() === cdr.VcdUUID"
+                                  (click)="listenRecording(cdr)"
+                                >
+                                  {{ 'voip.recording.listen' | transloco }}
+                                </button>
+                                <button
+                                  matButton
+                                  type="button"
+                                  [disabled]="busyRecordingUuid() === cdr.VcdUUID"
+                                  (click)="downloadRecording(cdr)"
+                                >
+                                  {{ 'voip.recording.download' | transloco }}
+                                </button>
+                              </div>
+                            } @else {
+                              <span class="muted">—</span>
+                            }
+                          </td>
+                        }
                       </tr>
                     }
                   </tbody>
@@ -822,6 +862,18 @@ function parseIsoDateOnly(value: string): Date | null {
       flex-wrap: wrap;
       gap: 4px;
     }
+    .cdr-recording-actions {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+    }
+    .recording-icon {
+      font-size: 18px;
+      width: 18px;
+      height: 18px;
+      color: var(--primary, #1976d2);
+    }
     .cdr-filters {
       display: flex;
       flex-wrap: wrap;
@@ -940,7 +992,7 @@ function parseIsoDateOnly(value: string): Date | null {
         text-align: left;
         flex-shrink: 0;
       }
-      .ext-actions {
+      .ext-actions, .cdr-recording-actions {
         justify-content: flex-end;
       }
     }
@@ -963,6 +1015,10 @@ export class VoipPageComponent {
   readonly busyExtensionUuid = signal<string | null>(null);
 
   readonly cdrs = signal<VoipCdr[]>([]);
+  readonly hasAnyRecording = computed(() =>
+    this.cdrs().some((cdr) => this.hasRecording(cdr))
+  );
+  readonly busyRecordingUuid = signal<string | null>(null);
   readonly cdrPeriod = signal<CdrPeriodPreset>('30d');
   readonly cdrCustomFrom = signal(formatLocalDate(addLocalDays(new Date(), -29)));
   readonly cdrCustomTo = signal(formatLocalDate(new Date()));
@@ -1351,6 +1407,52 @@ export class VoipPageComponent {
     }
     this.cdrFilterError.set(null);
     return localCdrRange(fromDate, toDate);
+  }
+
+  hasRecording(cdr: VoipCdr): boolean {
+    return cdr.HasRecording === 1 || cdr.HasRecording === true;
+  }
+
+  async listenRecording(cdr: VoipCdr) {
+    const url = await this.fetchRecordingUrl(cdr, 'play');
+    if (!url) return;
+    const dialogData: CdrRecordingDialogData = {
+      url,
+      source: cdr.VcdSource,
+      destination: cdr.VcdDestination,
+      startedAt: cdr.VcdStartTime,
+    };
+    await this.openDialog<void>(VoipCdrRecordingDialogComponent, {
+      width: '420px',
+      data: dialogData,
+    });
+    dialogData.url = '';
+  }
+
+  async downloadRecording(cdr: VoipCdr) {
+    const url = await this.fetchRecordingUrl(cdr, 'download');
+    if (!url) return;
+    this.api.navigateTo(url);
+  }
+
+  private async fetchRecordingUrl(cdr: VoipCdr, action: 'play' | 'download'): Promise<string | null> {
+    this.busyRecordingUuid.set(cdr.VcdUUID);
+    try {
+      const response = await this.api.get<ApiEnvelope<RecordingUrlResponse>>(
+        `customer-portal/voip/cdrs/${encodeURIComponent(cdr.VcdUUID)}/recording?action=${action}`
+      );
+      const url = response.data?.url ?? '';
+      if (!url) {
+        this.notify('voip.recording.error');
+        return null;
+      }
+      return url;
+    } catch (err) {
+      this.notify(isUnavailableError(err) ? 'voip.recording.unavailable' : 'voip.recording.error');
+      return null;
+    } finally {
+      this.busyRecordingUuid.set(null);
+    }
   }
 
   async loadCdrs(accountUUID: string, offset = this.cdrOffset()) {
