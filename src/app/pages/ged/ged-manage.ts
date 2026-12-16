@@ -9,6 +9,7 @@ export type GedAccount = {
   AccountUUID: string; Name: string; OperationMode: string; StorageLimitBytes: number | null; StorageUsedBytes: number;
   ServiceAvailable: number | boolean; CanManageDossiers: number | boolean; CanManageDocuments: number | boolean; CanDelete: number | boolean;
   CanManageUsers?: number | boolean; CanReview?: number | boolean; SignatureProviderLabel?: string | null;
+  CanManageRetention?: number | boolean; CanReadAudit?: number | boolean;
 };
 export type GedDossier = {
   DossierUUID: string; Name: string; Description?: string | null; Location?: string | null; Status: number; Revision: number;
@@ -105,6 +106,12 @@ export function gedErrorKey(error: unknown, context: ErrorContext = {}): { key: 
   if (error instanceof DOMException && error.name === 'AbortError') return { key: 'ged.manage.error.cancelled' };
   if (!(error instanceof ApiError)) return { key: 'ged.manage.error.network' };
   switch (error.code) {
+    case 'GED_RETENTION_NOT_DUE': return { key: 'ged.retention.error.notDue' };
+    case 'GED_DOCUMENT_ON_HOLD': return { key: 'ged.retention.error.onHold' };
+    case 'GED_DISPOSAL_SIGNATURE_OPEN': return { key: 'ged.retention.error.signatureOpen' };
+    case 'GED_DISPOSAL_SAME_PERSON': return { key: 'ged.retention.error.samePerson' };
+    case 'GED_DISPOSAL_NOT_REQUESTED': return { key: 'ged.retention.error.notRequested' };
+    case 'GED_REVISION_CONFLICT': return { key: 'ged.retention.error.revision' };
     case 'GED_STORAGE_QUOTA_EXCEEDED':
       return context.limitBytes
         ? { key: 'ged.manage.error.quotaDetail', params: { limit: formatBytes(context.limitBytes), used: formatBytes(context.usedBytes ?? 0) } }

@@ -12,6 +12,7 @@ import {
 } from './ged-manage';
 import { GrantBody, ReviewBody } from './ged-access';
 import { unwrap } from './ged-upload';
+import { GedAuditPage, GedAuditVerify, GedRetentionPage, RetentionFilter } from './ged-retention';
 
 type ListBody<T> = T[] | { items?: T[] };
 const itemsOf = <T>(body: ListBody<T>): T[] => (Array.isArray(body) ? body : (body?.items ?? []));
@@ -41,6 +42,26 @@ export class GedManageService {
   }
   async grants(accountUUID: string): Promise<GedPortalGrant[]> {
     return itemsOf(unwrap<ListBody<GedPortalGrant>>(await this.api.get(`customer-portal/ged/accounts/${encodeURIComponent(accountUUID)}/grants?limit=500&offset=0`)));
+  }
+  async retention(accountUUID: string, filter: RetentionFilter, limit = 20, offset = 0): Promise<GedRetentionPage> {
+    const query = new URLSearchParams({ filter, limit: String(limit), offset: String(offset) });
+    return unwrap<GedRetentionPage>(await this.api.get(`customer-portal/ged/accounts/${encodeURIComponent(accountUUID)}/retention?${query}`));
+  }
+  setCustomerHold(documentUUID: string, hold: boolean, reason: string | undefined, revision: number): Promise<unknown> {
+    return this.api.put(`customer-portal/ged/documents/${encodeURIComponent(documentUUID)}/customer-hold`, { hold, ...(reason ? { reason } : {}), revision });
+  }
+  requestDisposal(documentUUID: string, reason: string, revision: number): Promise<unknown> {
+    return this.api.post(`customer-portal/ged/documents/${encodeURIComponent(documentUUID)}/disposal`, { reason, revision });
+  }
+  decideDisposal(documentUUID: string, approve: boolean, notes: string | undefined, revision: number): Promise<unknown> {
+    return this.api.post(`customer-portal/ged/documents/${encodeURIComponent(documentUUID)}/disposal/decision`, { approve, ...(notes ? { notes } : {}), revision });
+  }
+  async audit(accountUUID: string, filters: { action: string; documentUUID: string; from: string; to: string }, limit = 20, offset = 0): Promise<GedAuditPage> {
+    const query = new URLSearchParams({ ...filters, limit: String(limit), offset: String(offset) });
+    return unwrap<GedAuditPage>(await this.api.get(`customer-portal/ged/accounts/${encodeURIComponent(accountUUID)}/audit?${query}`));
+  }
+  async verifyAudit(accountUUID: string): Promise<GedAuditVerify> {
+    return unwrap<GedAuditVerify>(await this.api.get(`customer-portal/ged/accounts/${encodeURIComponent(accountUUID)}/audit/verify`));
   }
   /** Creates (no revision) or changes a grant; all flags off removes it. */
   saveGrant(dossierUUID: string, portalUserUUID: string, body: GrantBody): Promise<unknown> {

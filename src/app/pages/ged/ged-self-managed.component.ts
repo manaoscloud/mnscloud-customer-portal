@@ -7,6 +7,8 @@ import { MatTabsModule } from '@angular/material/tabs';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { GedManageService } from './ged-manage.service';
 import { GedSignatureRequestsSectionComponent } from './ged-signature-requests-section.component';
+import { GedRetentionSectionComponent } from './ged-retention-section.component';
+import { GedAuditSectionComponent } from './ged-audit-section.component';
 import {
   GedAccount, GedDossier, GedTrashItem, ZIP_MAX_DOCUMENTS, canDownloadZip, folderFlag, folderIsProtected, formatBytes, gedErrorKey, isOn, storagePercent,
 } from './ged-manage';
@@ -14,7 +16,7 @@ import {
 /** Folders, upload, ZIP and trash of one account in customer mode. The document list stays in the page. */
 @Component({
   selector: 'mcp-ged-self-managed',
-  imports: [DatePipe, MatButtonModule, MatIconModule, MatProgressBarModule, MatTabsModule, TranslocoPipe, GedSignatureRequestsSectionComponent],
+  imports: [DatePipe, MatButtonModule, MatIconModule, MatProgressBarModule, MatTabsModule, TranslocoPipe, GedSignatureRequestsSectionComponent, GedRetentionSectionComponent, GedAuditSectionComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="manage" [attr.aria-label]="'ged.manage.title' | transloco">
@@ -66,7 +68,10 @@ import {
         </ul>
       }
     </section>
-    <mat-tab-group><mat-tab [label]="'ged.signatureRequests.tab' | transloco"><mcp-ged-signature-requests-section [account]="account()" /></mat-tab></mat-tab-group>
+    <mat-tab-group><mat-tab [label]="'ged.signatureRequests.tab' | transloco"><mcp-ged-signature-requests-section [account]="account()" /></mat-tab>
+      @if (account().CanManageRetention !== false && account().CanManageRetention !== 0) { <mat-tab [label]="'ged.retention.tab' | transloco"><mcp-ged-retention-section [account]="account()" /></mat-tab> }
+      @if (account().CanReadAudit !== false && account().CanReadAudit !== 0) { <mat-tab [label]="'ged.audit.tab' | transloco"><mcp-ged-audit-section [account]="account()" /></mat-tab> }
+    </mat-tab-group>
   `,
   styles: [`
     .manage { display: grid; gap: 12px; margin-bottom: 24px; }
