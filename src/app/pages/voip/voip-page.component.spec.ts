@@ -29,7 +29,7 @@ describe('VoipPageComponent', () => {
 
   type ApiResponse = { data: unknown };
   type ApiOverrides = Partial<
-    Record<'accounts' | 'extensions' | 'cdrs' | 'numbers' | 'portability-orders', ApiResponse | ApiError>
+    Record<'accounts' | 'extensions' | 'cdrs' | 'numbers' | 'portability-orders' | 'phone', ApiResponse | ApiError>
   >;
 
   const unavailable = () => new ApiError('Unavailable', 404, 'VOIP_PABX_PORTAL_UNAVAILABLE');
@@ -133,6 +133,12 @@ describe('VoipPageComponent', () => {
               Numbers: [{ VpiNumber: '+551130001000', VpiStatus: 'scheduled' }],
             },
           ],
+        },
+      },
+      phone: {
+        data: {
+          available: false,
+          lineCount: 0,
         },
       },
       ...overrides,
@@ -628,6 +634,84 @@ describe('VoipPageComponent', () => {
     expect(snackOpen).toHaveBeenCalledWith('Recording unavailable', 'OK', { duration: 6000 });
     expect(dialogOpen).not.toHaveBeenCalled();
     expect(apiNavigateTo).not.toHaveBeenCalled();
+  });
+
+  it('hides the softphone button when phone is unavailable or status fails', async () => {
+    const fixture = await createFixture({ phone: { data: { available: false, lineCount: 0 } } });
+    expect((fixture.nativeElement as HTMLElement).querySelector('.softphone-button')).toBeNull();
+
+    const failedFixture = await createFixture({ phone: new ApiError('Server error', 500) });
+    expect((failedFixture.nativeElement as HTMLElement).querySelector('.softphone-button')).toBeNull();
+    expect(failedFixture.componentInstance.error()).toBe(false);
+  });
+
+  it('shows the softphone button when available and opens PhoneWeb with handoff fragment', async () => {
+    const fixture = await createFixture({ phone: { data: { available: true, lineCount: 1 } } });
+    const btn = (fixture.nativeElement as HTMLElement).querySelector('.softphone-button') as HTMLButtonElement | null;
+    expect(btn).not.toBeNull();
+    expect(btn?.textContent).toContain('Open softphone');
+
+    const popup = {
+      opener: window,
+      location: { href: '' },
+      close: vi.fn(),
+    };
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
+    apiPost.mockResolvedValueOnce({
+      data: { code: 'sec+ret/123', expiresIn: 60, path: '/phoneweb/' },
+    });
+
+    try {
+      btn?.click();
+      await settle(fixture);
+
+      expect(openSpy).toHaveBeenCalledWith('', '_blank');
+      expect(apiPost).toHaveBeenCalledWith('customer-portal/voip/phone/handoffs', {});
+      expect(popup.opener).toBeNull();
+      expect(popup.location.href).toBe(`${window.location.origin}/phoneweb/#handoff=sec%2Bret%2F123`);
+      expect(popup.close).not.toHaveBeenCalled();
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+
+  it('closes the opened window and notifies on softphone handoff failure', async () => {
+    const fixture = await createFixture({ phone: { data: { available: true, lineCount: 1 } } });
+    const popup = {
+      opener: window,
+      location: { href: '' },
+      close: vi.fn(),
+    };
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
+
+    try {
+      apiPost.mockRejectedValueOnce(new ApiError('Unavailable', 404, 'VOIP_PHONE_PORTAL_UNAVAILABLE'));
+      await fixture.componentInstance.openSoftphone();
+      expect(popup.close).toHaveBeenCalledTimes(1);
+      expect(snackOpen).toHaveBeenCalledWith('Softphone unavailable', 'OK', { duration: 6000 });
+
+      apiPost.mockRejectedValueOnce(new ApiError('Server error', 500));
+      await fixture.componentInstance.openSoftphone();
+      expect(popup.close).toHaveBeenCalledTimes(2);
+      expect(snackOpen).toHaveBeenCalledWith('Could not open the softphone.', 'OK', { duration: 6000 });
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+
+  it('navigates current tab when popup is blocked', async () => {
+    const fixture = await createFixture({ phone: { data: { available: true, lineCount: 1 } } });
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(null);
+    apiPost.mockResolvedValueOnce({
+      data: { code: 'handoff-code', expiresIn: 60, path: '/phoneweb/' },
+    });
+
+    try {
+      await fixture.componentInstance.openSoftphone();
+      expect(apiNavigateTo).toHaveBeenCalledWith(`${window.location.origin}/phoneweb/#handoff=handoff-code`);
+    } finally {
+      openSpy.mockRestore();
+    }
   });
 });
 
