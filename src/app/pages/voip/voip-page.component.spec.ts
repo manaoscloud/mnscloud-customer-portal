@@ -10,6 +10,11 @@ import {
   VoipSipPasswordDialogComponent,
   VoipVoicemailPinDialogComponent,
 } from './voip-extension-dialogs';
+import {
+  type CallForwardDialogData,
+  type CallForwardPolicy,
+  VoipCallForwardDialogComponent,
+} from './voip-call-forward-dialog.component';
 import { VoipPageComponent } from './voip-page.component';
 
 describe('VoipPageComponent', () => {
@@ -334,7 +339,109 @@ describe('VoipPageComponent', () => {
     expect(rows[0].textContent).toContain('Generate SIP password');
     expect(rows[0].textContent).not.toContain('Voicemail PIN');
     expect(rows[0].textContent).toContain('Display name');
+    expect(rows[0].textContent).toContain('Forward & DND');
     expect(rows[1].textContent).not.toContain('Generate SIP password');
+    expect(rows[1].textContent).not.toContain('Forward & DND');
+  });
+
+  it('shows DND and Forwarding badges on extensions with active policy', async () => {
+    const fixture = await createFixture({
+      extensions: {
+        data: {
+          items: [
+            baseExtension({ VpeUUID: 'ext-1', DndActive: 1, ForwardActive: 1 }),
+            baseExtension({ VpeUUID: 'ext-2', VpeExtension: '1001', DndActive: 0, ForwardActive: 1 }),
+            baseExtension({ VpeUUID: 'ext-3', VpeExtension: '1002', DndActive: 0, ForwardActive: 0 }),
+          ],
+        },
+      },
+    });
+
+    const rows = fixture.nativeElement.querySelectorAll('tbody tr');
+    expect(rows[0].querySelector('.badge-dnd')?.textContent).toContain('DND');
+    expect(rows[1].querySelector('.badge-forward')?.textContent).toContain('Forwarding');
+    expect(rows[2].querySelector('.badge-dnd')).toBeNull();
+    expect(rows[2].querySelector('.badge-forward')).toBeNull();
+  });
+
+  it('loads call forward policy, excludes self extension, saves via PUT, and updates row badge', async () => {
+    const fixture = await createFixture({
+      extensions: {
+        data: {
+          items: [
+            baseExtension({ VpeUUID: 'ext-1', VpeExtension: '1000', VpeCallerIdName: 'Alice' }),
+            baseExtension({ VpeUUID: 'ext-2', VpeExtension: '1001', VpeCallerIdName: 'Bob' }),
+          ],
+        },
+      },
+    });
+    const comp = fixture.componentInstance;
+
+    apiGet.mockResolvedValueOnce({
+      data: {
+        dnd: false,
+        alwaysTarget: null,
+        busyTarget: '1001',
+        noAnswerTarget: null,
+        noAnswerSeconds: 25,
+        followMe: false,
+        followMeTargets: [],
+        revision: 3,
+        allowExternal: false,
+      },
+    });
+    apiPut.mockResolvedValueOnce({ data: {} });
+    dialogOpen.mockImplementationOnce((_comp: unknown, config: { data: CallForwardDialogData }) => ({
+      afterClosed: () => {
+        expect(config.data.availableExtensions).toEqual([{ number: '1001', name: 'Bob' }]);
+        return of(true);
+      },
+    }));
+
+    await comp.configureCallForward(comp.extensions()[0]);
+    expect(apiGet).toHaveBeenCalledWith('customer-portal/voip/extensions/ext-1/call-forward');
+
+    const dialogData = dialogOpen.mock.calls[0][1].data as CallForwardDialogData;
+    await dialogData.onSave({
+      dnd: true,
+      alwaysTarget: null,
+      busyTarget: '1001',
+      noAnswerTarget: null,
+      noAnswerSeconds: 25,
+      followMe: false,
+      followMeTargets: [],
+      revision: 3,
+    });
+
+    expect(apiPut).toHaveBeenCalledWith('customer-portal/voip/extensions/ext-1/call-forward', {
+      dnd: true,
+      alwaysTarget: null,
+      busyTarget: '1001',
+      noAnswerTarget: null,
+      noAnswerSeconds: 25,
+      followMe: false,
+      followMeTargets: [],
+      revision: 3,
+    });
+    expect(comp.extensions()[0].DndActive).toBe(1);
+    expect(comp.extensions()[0].ForwardActive).toBe(1);
+    expect(snackOpen).toHaveBeenCalledWith('Call forwarding and DND settings updated.', 'OK', { duration: 6000 });
+  });
+
+  it('reloads extensions when call forward GET returns 404', async () => {
+    const fixture = await createFixture();
+    const comp = fixture.componentInstance;
+    apiGet.mockClear();
+    apiGet.mockRejectedValueOnce(unavailable()).mockResolvedValueOnce({ data: { items: [baseExtension()] } });
+
+    await comp.configureCallForward(comp.extensions()[0]);
+
+    expect(snackOpen).toHaveBeenCalledWith(
+      'This action is no longer available. The extensions list has been refreshed.',
+      'OK',
+      { duration: 6000 },
+    );
+    expect(apiGet).toHaveBeenCalledWith('customer-portal/voip/extensions?accountUUID=acc-1');
   });
 
   it('resets SIP password after confirmation, shows it once, and clears it on close', async () => {
@@ -505,5 +612,99 @@ describe('VoIP extension dialogs', () => {
     fixture.componentInstance.displayName.set('  Alice Desk  ');
     fixture.componentInstance.submit();
     expect(close).toHaveBeenCalledWith('Alice Desk');
+  });
+
+  function setupCallForwardDialog(
+    policyOverrides: Partial<CallForwardPolicy> = {},
+    onSave = vi.fn().mockResolvedValue(undefined),
+  ) {
+    const data: CallForwardDialogData = {
+      extension: '1000',
+      name: 'Alice',
+      availableExtensions: [
+        { number: '1001', name: 'Bob' },
+        { number: '1002', name: 'Carol' },
+      ],
+      policy: {
+        dnd: false,
+        alwaysTarget: null,
+        busyTarget: null,
+        noAnswerTarget: null,
+        noAnswerSeconds: 20,
+        followMe: false,
+        followMeTargets: [],
+        revision: 1,
+        allowExternal: false,
+        ...policyOverrides,
+      },
+      onSave,
+    };
+    return { ...setupDialogTest(VoipCallForwardDialogComponent, data), onSave };
+  }
+
+  it('blocks external and self targets when allowExternal is false', async () => {
+    const { fixture, close, onSave } = setupCallForwardDialog({ allowExternal: false });
+    const comp = fixture.componentInstance;
+
+    comp.alwaysTarget.set('1000');
+    await comp.submit();
+    expect(comp.errorMessage()).toBe('An extension cannot forward to itself.');
+    expect(onSave).not.toHaveBeenCalled();
+
+    comp.alwaysTarget.set('+5511999990000');
+    await comp.submit();
+    expect(comp.errorMessage()).toBe('External forwarding is disabled for this PABX account.');
+    expect(onSave).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('validates seconds, follow-me list (max 5, reorder), and saves when allowExternal is true', async () => {
+    const { fixture, close, onSave } = setupCallForwardDialog({ allowExternal: true });
+    const comp = fixture.componentInstance;
+
+    comp.noAnswerSeconds.set(5);
+    await comp.submit();
+    expect(comp.errorMessage()).toBe('Ring seconds must be an integer between 10 and 60.');
+
+    comp.noAnswerSeconds.set(30);
+    comp.onFollowMeChange(true);
+    comp.updateFollowMeTarget(0, '1001');
+    comp.addFollowMe();
+    comp.updateFollowMeTarget(1, '+5511999990000');
+    comp.moveFollowMe(1, -1);
+    expect(comp.followMeTargets().map((item) => item.target)).toEqual(['+5511999990000', '1001']);
+
+    await comp.submit();
+    expect(onSave).toHaveBeenCalledWith({
+      dnd: false,
+      alwaysTarget: null,
+      busyTarget: null,
+      noAnswerTarget: null,
+      noAnswerSeconds: 30,
+      followMe: true,
+      followMeTargets: [
+        { target: '+5511999990000', ringSeconds: 20 },
+        { target: '1001', ringSeconds: 20 },
+      ],
+      revision: 1,
+    });
+    expect(close).toHaveBeenCalledWith(true);
+  });
+
+  it('keeps dialog open on 400 error and closes with unavailable on 404', async () => {
+    const onSave = vi.fn()
+      .mockRejectedValueOnce(new ApiError('External forwarding is disabled for this PABX account', 400))
+      .mockRejectedValueOnce(new ApiError('Unavailable', 404, 'VOIP_PABX_PORTAL_UNAVAILABLE'));
+
+    const { fixture, close } = setupCallForwardDialog({ allowExternal: true }, onSave);
+    const comp = fixture.componentInstance;
+    comp.alwaysTarget.set('1001');
+
+    await comp.submit();
+    expect(comp.errorMessage()).toBe('External forwarding is disabled for this PABX account.');
+    expect(close).not.toHaveBeenCalled();
+
+    await comp.submit();
+    expect(close).toHaveBeenCalledWith('unavailable');
   });
 });

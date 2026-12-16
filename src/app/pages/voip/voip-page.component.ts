@@ -15,6 +15,13 @@ import {
   VoipSipPasswordDialogComponent,
   VoipVoicemailPinDialogComponent,
 } from './voip-extension-dialogs';
+import {
+  type CallForwardDialogResult,
+  type CallForwardFollowMeTarget,
+  type CallForwardPolicy,
+  type CallForwardSavePayload,
+  VoipCallForwardDialogComponent,
+} from './voip-call-forward-dialog.component';
 
 export type VoipAccount = {
   VpaUUID: string;
@@ -38,6 +45,8 @@ export type VoipExtension = {
   VpeCallerIdName?: string | null;
   CanManage?: boolean | number;
   VmEnabled?: boolean | number;
+  ForwardActive?: boolean | number;
+  DndActive?: boolean | number;
 };
 
 export type VoipCdr = {
@@ -110,6 +119,60 @@ type SipPasswordResetResponse = {
   password?: string;
   Password?: string;
 };
+
+type CallForwardApiResponse = {
+  dnd?: boolean | number;
+  VcfDnd?: boolean | number;
+  alwaysTarget?: string | null;
+  VcfAlwaysTarget?: string | null;
+  busyTarget?: string | null;
+  VcfBusyTarget?: string | null;
+  noAnswerTarget?: string | null;
+  VcfNoAnswerTarget?: string | null;
+  noAnswerSeconds?: number;
+  VcfNoAnswerSeconds?: number;
+  followMe?: boolean | number;
+  VcfFollowMe?: boolean | number;
+  followMeTargets?: Array<{ target?: string; VfmTarget?: string; ringSeconds?: number; VfmRingSeconds?: number }>;
+  revision?: number;
+  VcfRevision?: number;
+  allowExternal?: boolean | number;
+  AllowExternal?: boolean | number;
+  VpaAllowExternalForward?: boolean | number;
+};
+
+function normalizeCallForwardPolicy(raw: CallForwardApiResponse | undefined): CallForwardPolicy {
+  const targets: CallForwardFollowMeTarget[] = Array.isArray(raw?.followMeTargets)
+    ? raw.followMeTargets
+        .map((item) => ({
+          target: (item.target ?? item.VfmTarget ?? '').trim(),
+          ringSeconds: Number(item.ringSeconds ?? item.VfmRingSeconds ?? 20) || 20,
+        }))
+        .filter((item) => Boolean(item.target))
+    : [];
+
+  return {
+    dnd: Boolean(raw?.dnd ?? raw?.VcfDnd),
+    alwaysTarget: (raw?.alwaysTarget ?? raw?.VcfAlwaysTarget ?? null) || null,
+    busyTarget: (raw?.busyTarget ?? raw?.VcfBusyTarget ?? null) || null,
+    noAnswerTarget: (raw?.noAnswerTarget ?? raw?.VcfNoAnswerTarget ?? null) || null,
+    noAnswerSeconds: Number(raw?.noAnswerSeconds ?? raw?.VcfNoAnswerSeconds ?? 20) || 20,
+    followMe: Boolean(raw?.followMe ?? raw?.VcfFollowMe),
+    followMeTargets: targets,
+    revision: Number(raw?.revision ?? raw?.VcfRevision ?? 0),
+    allowExternal: Boolean(raw?.allowExternal ?? raw?.AllowExternal ?? raw?.VpaAllowExternalForward),
+  };
+}
+
+function isCallForwardPolicyActive(policy: Pick<CallForwardPolicy, 'dnd' | 'alwaysTarget' | 'busyTarget' | 'noAnswerTarget' | 'followMe' | 'followMeTargets'>): boolean {
+  return Boolean(
+    policy.dnd ||
+      policy.alwaysTarget ||
+      policy.busyTarget ||
+      policy.noAnswerTarget ||
+      (policy.followMe && policy.followMeTargets.length > 0)
+  );
+}
 
 type Tab = 'extensions' | 'cdrs' | 'numbers' | 'portability';
 export type CdrPeriodPreset = 'today' | '7d' | '30d' | 'custom';
@@ -311,9 +374,20 @@ function parseIsoDateOnly(value: string): Date | null {
                           <span class="badge">{{ ext.VpeKind }}</span>
                         </td>
                         <td [attr.data-label]="'voip.extensionStatus' | transloco">
-                          <span class="badge" [class.badge-active]="ext.VpeStatus === 1">
-                            {{ ext.VpeStatus === 1 ? ('voip.active' | transloco) : ('voip.inactive' | transloco) }}
-                          </span>
+                          <div class="status-badges">
+                            <span class="badge" [class.badge-active]="ext.VpeStatus === 1">
+                              {{ ext.VpeStatus === 1 ? ('voip.active' | transloco) : ('voip.inactive' | transloco) }}
+                            </span>
+                            @if (isExtensionDnd(ext)) {
+                              <span class="badge badge-dnd">
+                                {{ 'voip.forward.dndBadge' | transloco }}
+                              </span>
+                            } @else if (isExtensionForwardActive(ext)) {
+                              <span class="badge badge-forward">
+                                {{ 'voip.forward.activeBadge' | transloco }}
+                              </span>
+                            }
+                          </div>
                         </td>
                         @if (hasManageableExtensions()) {
                           <td class="actions-cell" [attr.data-label]="'voip.extensionActions' | transloco">
@@ -344,6 +418,14 @@ function parseIsoDateOnly(value: string): Date | null {
                                   (click)="setDisplayName(ext)"
                                 >
                                   {{ 'voip.actions.displayName' | transloco }}
+                                </button>
+                                <button
+                                  matButton
+                                  type="button"
+                                  [disabled]="busyExtensionUuid() === ext.VpeUUID"
+                                  (click)="configureCallForward(ext)"
+                                >
+                                  {{ 'voip.actions.callForward' | transloco }}
                                 </button>
                               </div>
                             } @else {
@@ -689,6 +771,20 @@ function parseIsoDateOnly(value: string): Date | null {
       background: rgba(198, 40, 40, 0.12);
       color: #c62828;
     }
+    .status-badges {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .badge-dnd {
+      background: rgba(198, 40, 40, 0.12);
+      color: #c62828;
+    }
+    .badge-forward {
+      background: rgba(181, 71, 8, 0.12);
+      color: #b54708;
+    }
     .muted {
       color: var(--text-secondary, #666);
     }
@@ -1012,6 +1108,14 @@ export class VoipPageComponent {
     return Boolean(ext.VmEnabled);
   }
 
+  isExtensionDnd(ext: VoipExtension): boolean {
+    return Boolean(ext.DndActive);
+  }
+
+  isExtensionForwardActive(ext: VoipExtension): boolean {
+    return Boolean(ext.ForwardActive);
+  }
+
   async resetSipPassword(ext: VoipExtension) {
     const confirmed = await this.openDialog<boolean>(VoipConfirmResetPasswordDialogComponent, {
       width: '420px',
@@ -1040,6 +1144,59 @@ export class VoipPageComponent {
       await this.handleExtensionActionError(err, 'voip.actions.resetPasswordError');
     } finally {
       this.busyExtensionUuid.set(null);
+    }
+  }
+
+  async configureCallForward(ext: VoipExtension) {
+    this.busyExtensionUuid.set(ext.VpeUUID);
+    let policy: CallForwardPolicy;
+    try {
+      const response = await this.api.get<ApiEnvelope<CallForwardApiResponse>>(
+        `customer-portal/voip/extensions/${encodeURIComponent(ext.VpeUUID)}/call-forward`
+      );
+      policy = normalizeCallForwardPolicy(response.data);
+    } catch (err) {
+      await this.handleExtensionActionError(err, 'voip.actions.callForwardLoadError');
+      return;
+    } finally {
+      this.busyExtensionUuid.set(null);
+    }
+
+    const availableExtensions = this.extensions()
+      .filter((item) => item.VpeUUID !== ext.VpeUUID && item.VpeExtension !== ext.VpeExtension)
+      .map((item) => ({
+        number: item.VpeExtension,
+        name: item.VpeCallerIdName || item.VpeName,
+      }));
+
+    const result = await this.openDialog<CallForwardDialogResult>(VoipCallForwardDialogComponent, {
+      width: '560px',
+      data: {
+        extension: ext.VpeExtension,
+        name: ext.VpeCallerIdName || ext.VpeName,
+        policy,
+        availableExtensions,
+        onSave: async (payload: CallForwardSavePayload) => {
+          await this.api.put<ApiEnvelope<CallForwardApiResponse>>(
+            `customer-portal/voip/extensions/${encodeURIComponent(ext.VpeUUID)}/call-forward`,
+            payload
+          );
+          const active = isCallForwardPolicyActive(payload);
+          this.extensions.update((items) =>
+            items.map((item) =>
+              item.VpeUUID === ext.VpeUUID
+                ? { ...item, ForwardActive: active ? 1 : 0, DndActive: payload.dnd ? 1 : 0 }
+                : item
+            )
+          );
+        },
+      },
+    });
+
+    if (result === true) {
+      this.notify('voip.actions.callForwardSuccess');
+    } else if (result === 'unavailable') {
+      await this.handleExtensionActionError(new ApiError('Unavailable', 404), 'voip.actions.callForwardSaveError');
     }
   }
 
