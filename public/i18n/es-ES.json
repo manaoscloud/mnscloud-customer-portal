@@ -2198,7 +2198,7 @@
   "ged.manage.folder.deleteMessage": "¿Eliminar la carpeta \"{{name}}\"? Solo se pueden eliminar carpetas sin documentos.",
   "ged.manage.document.edit": "Editar documento",
   "ged.assist.suggest": "Sugerir con IA",
-  "ged.assist.generated": "Sugerencia generada por IA: revise antes de guardar",
+  "ged.assist.generated": "Sugerencia generada por IA: revise antes de guardar.",
   "ged.assist.error.notFound": "Documento no encontrado o sin permiso para generar una sugerencia.",
   "ged.assist.error.versionNotReady": "La versión actual no está lista para recibir una sugerencia.",
   "ged.assist.error.limit": "Se alcanzó el límite de sugerencias para esta versión.",

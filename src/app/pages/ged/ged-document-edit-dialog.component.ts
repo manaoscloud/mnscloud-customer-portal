@@ -70,16 +70,16 @@ export class GedDocumentEditDialogComponent {
     this.busy.set(true); this.error.set(null); this.warning.set(null);
     try {
       const suggestion = await this.manage.assist(this.data.document.RdcUUID, versionUUID);
-      this.title = suggestion.title ?? '';
+      if (suggestion.title?.trim()) this.title = suggestion.title;
       if (suggestion.documentTypeUUID && this.data.types.some((type) => type.RegDocumentTypeRdtUUID === suggestion.documentTypeUUID)) {
         this.typeUUID = suggestion.documentTypeUUID;
       }
-      this.issueDate = dateInput(suggestion.issueDate);
-      this.expiryDate = dateInput(suggestion.expiryDate);
-      this.notes = suggestion.summary ?? '';
+      if (suggestion.issueDate) this.issueDate = dateInput(suggestion.issueDate);
+      if (suggestion.expiryDate) this.expiryDate = dateInput(suggestion.expiryDate);
+      if (suggestion.summary?.trim()) this.notes = suggestion.summary;
       this.suggested.set(true);
       this.warning.set(suggestion.warning ?? null);
-    } catch (error) { this.error.set(gedErrorKey(error)); }
+    } catch (error) { this.error.set(gedErrorKey(error, { assist: true })); }
     finally { this.busy.set(false); }
   }
 

@@ -99,18 +99,22 @@ export function zipFileName(date: Date = new Date()): string {
 /** Input type=date value from an API date or datetime. */
 export const dateInput = (value: string | null | undefined): string => (value ? String(value).slice(0, 10) : '');
 
-export type ErrorContext = { limitBytes?: number | null; usedBytes?: number | null };
+export type ErrorContext = { limitBytes?: number | null; usedBytes?: number | null; assist?: boolean };
 
 /** Translation key (and parameters) of a failed request: the error code decides first, then the HTTP status. */
 export function gedErrorKey(error: unknown, context: ErrorContext = {}): { key: string; params?: Record<string, string> } {
   if (error instanceof DOMException && error.name === 'AbortError') return { key: 'ged.manage.error.cancelled' };
   if (!(error instanceof ApiError)) return { key: 'ged.manage.error.network' };
+  if (context.assist) {
+    switch (error.code) {
+      case 'GED_PORTAL_NOT_FOUND': return { key: 'ged.assist.error.notFound' };
+      case 'GED_ASSIST_VERSION_NOT_READY': return { key: 'ged.assist.error.versionNotReady' };
+      case 'GED_ASSIST_LIMIT_REACHED': return { key: 'ged.assist.error.limit' };
+      case 'GED_AI_UNAVAILABLE': return { key: 'ged.assist.error.unavailable' };
+      case 'GED_AI_LIMIT_REACHED': return { key: 'ged.assist.error.accountLimit' };
+    }
+  }
   switch (error.code) {
-    case 'GED_PORTAL_NOT_FOUND': return { key: 'ged.assist.error.notFound' };
-    case 'GED_ASSIST_VERSION_NOT_READY': return { key: 'ged.assist.error.versionNotReady' };
-    case 'GED_ASSIST_LIMIT_REACHED': return { key: 'ged.assist.error.limit' };
-    case 'GED_AI_UNAVAILABLE': return { key: 'ged.assist.error.unavailable' };
-    case 'GED_AI_LIMIT_REACHED': return { key: 'ged.assist.error.accountLimit' };
     case 'GED_RETENTION_NOT_DUE': return { key: 'ged.retention.error.notDue' };
     case 'GED_DOCUMENT_ON_HOLD': return { key: 'ged.retention.error.onHold' };
     case 'GED_DISPOSAL_SIGNATURE_OPEN': return { key: 'ged.retention.error.signatureOpen' };
