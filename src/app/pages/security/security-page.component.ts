@@ -1193,6 +1193,7 @@ export class SecurityPageComponent {
   readonly metrics = METRICS;
   readonly alertStatuses = KNOWN.alert;
   readonly stateKey = stateKey;
+  readonly findingStatusKey = findingStatusKey;
   readonly vulnCoverageState = vulnCoverageState;
   readonly vulnCoverageReasonKey = vulnCoverageReasonKey;
   readonly uncoveredServers = computed(() => uncoveredServersCount(this.servers()));
