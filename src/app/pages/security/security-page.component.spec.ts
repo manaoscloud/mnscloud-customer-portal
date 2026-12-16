@@ -7,6 +7,7 @@ import {
   acceptanceBounds,
   canAcceptRisk,
   canRequestUnblock,
+  findingStatusKey,
   paragraphs,
   reportMonths,
   stateKey,
@@ -16,6 +17,7 @@ import {
   type Finding,
   type SecurityAccount,
 } from './security-page.component';
+import pt from '../../../../public/i18n/pt-BR.json';
 
 const account = (unblock: number) => ({ Unblock: unblock }) as SecurityAccount;
 const block = (requestStatus: string | null) =>
@@ -34,6 +36,19 @@ describe('Security portal page helpers', () => {
     expect(stateKey('protection', 'partial')).toBe('security.states.protection.partial');
     expect(stateKey('alert', 'deleted')).toBe('security.states.alert.other');
     expect(stateKey('secret', null)).toBe('security.states.secret.other');
+  });
+
+  it('resolves every finding filter option to a translated key', () => {
+    expect(['open', 'accepted_risk', 'fixed', 'not_affected', 'all'].map((status) =>
+      findingStatusKey(status as 'open' | 'accepted_risk' | 'fixed' | 'not_affected' | 'all'))).toEqual([
+      'security.states.finding.open',
+      'security.states.finding.accepted_risk',
+      'security.states.finding.fixed',
+      'security.states.finding.not_affected',
+      'security.all',
+    ]);
+    const key = findingStatusKey('not_affected');
+    expect(pt[key as keyof typeof pt]).toBe('Não afetado');
   });
 
   it('offers an unblock request only with the grant and without a pending one', () => {
