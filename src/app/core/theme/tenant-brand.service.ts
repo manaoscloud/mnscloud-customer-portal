@@ -1,22 +1,25 @@
+import { Title } from '@angular/platform-browser';
 import { Injectable, inject, signal } from '@angular/core';
 import { ApiService } from '../../services/api.service';
 
-export type IspBrand = { name: string; logoUrl: string | null; primaryColor: string | null };
-type BrandResponse = { data?: { brand?: IspBrand | null } };
+export type TenantBrand = { name: string; logoUrl: string | null; primaryColor: string | null };
+type BrandResponse = { brand?: TenantBrand | null; data?: { brand?: TenantBrand | null } };
+const DEFAULT_DOCUMENT_TITLE = 'MNSCloud Customer Portal';
 
-/** Loads the provider identity for subscriber sessions and owns its shell side effects. */
+/** Loads the tenant identity for every signed-in customer session and owns shell side effects. */
 @Injectable({ providedIn: 'root' })
-export class IspBrandService {
+export class TenantBrandService {
   private readonly api = inject(ApiService);
-  private readonly state = signal<IspBrand | null>(null);
+  private readonly title = inject(Title);
+  private readonly state = signal<TenantBrand | null>(null);
   readonly brand = this.state.asReadonly();
 
   async load(): Promise<void> {
     try {
-      const response = await this.api.get<BrandResponse>('customer-portal/isp/brand');
-      this.apply(response.data?.brand ?? null);
+      const response = await this.api.get<BrandResponse>('customer-portal/brand');
+      this.apply(response.brand ?? response.data?.brand ?? null);
     } catch {
-      // Branding is optional UX. A missing or unavailable ISP endpoint keeps the normal shell.
+      // Branding is optional UX. An unavailable endpoint keeps the normal shell.
       this.clear();
     }
   }
@@ -25,8 +28,9 @@ export class IspBrandService {
     this.apply(null);
   }
 
-  private apply(brand: IspBrand | null): void {
+  private apply(brand: TenantBrand | null): void {
     this.state.set(brand);
+    this.title.setTitle(brand?.name || DEFAULT_DOCUMENT_TITLE);
     const root = document.documentElement;
     if (!brand?.primaryColor || !/^#[\da-fA-F]{6}$/.test(brand.primaryColor)) {
       for (const key of ['--tenant-primary-color', '--mat-sys-primary', '--mat-sys-on-primary',
