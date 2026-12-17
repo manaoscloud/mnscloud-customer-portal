@@ -1,5 +1,6 @@
 import { Component, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { CurrencyPipe, DatePipe } from '@angular/common';
+import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar } from '@angular/material/snack-bar';
@@ -64,6 +65,7 @@ export type PortalOffer = {
   cycle: string;
   trialDays: number;
   approvalRequired: boolean;
+  extensionsLimit?: number | null;
   texts: Partial<Record<PortalLanguage, OfferText>>;
 };
 
@@ -87,12 +89,48 @@ export function textsName(
   return value?.name || fallback;
 }
 
+/** Material icon name for a service or offer kind. */
+export function kindIcon(kind: string | null | undefined): string {
+  switch (kind) {
+    case 'vps':
+      return 'dns';
+    case 'pabx':
+      return 'phone_in_talk';
+    default:
+      return 'language';
+  }
+}
+
+/** Translation key of the label for a service or offer kind, or null when unknown. */
+export function kindLabelKey(kind: string | null | undefined): string | null {
+  switch (kind) {
+    case 'vps':
+      return 'services.kind.vps';
+    case 'webhost':
+      return 'services.kind.webhost';
+    case 'pabx':
+      return 'services.kind.pabx';
+    default:
+      return null;
+  }
+}
+
+/** Whether a customer order supports requesting a plan change from the portal. */
+export function canChangePlan(order: PortalOrder, canOrder: boolean): boolean {
+  return canOrder && order.kind !== 'pabx' && order.planChangeOption === 'available';
+}
+
+/** Whether an order should show a direct link to the portal VoIP management page. */
+export function canOpenVoip(order: PortalOrder): boolean {
+  return order.kind === 'pabx' && order.status === 'active';
+}
+
 /** Orders still open for the same offer: contracting again would duplicate them. */
 const OPEN_STATUSES = new Set(['awaiting_approval', 'awaiting_payment', 'paid', 'provisioning']);
 
 @Component({
   selector: 'mcp-services-page',
-  imports: [MatButtonModule, MatIconModule, TranslocoPipe, CurrencyPipe, DatePipe],
+  imports: [RouterLink, MatButtonModule, MatIconModule, TranslocoPipe, CurrencyPipe, DatePipe],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <section class="page">
@@ -109,8 +147,11 @@ const OPEN_STATUSES = new Set(['awaiting_approval', 'awaiting_payment', 'paid', 
           @for (order of orders(); track order.orderUUID) {
             <article class="module-tile card">
               <span class="icon-badge"
-                ><mat-icon>{{ order.kind === 'vps' ? 'dns' : 'language' }}</mat-icon></span
+                ><mat-icon>{{ kindIcon(order.kind) }}</mat-icon></span
               >
+              @if (kindLabelKey(order.kind); as kindKey) {
+                <span class="eyebrow">{{ kindKey | transloco }}</span>
+              }
               <h2>{{ order.offerName }}</h2>
               <p>
                 {{ order.price | currency: order.currency }}
@@ -150,7 +191,12 @@ const OPEN_STATUSES = new Set(['awaiting_approval', 'awaiting_payment', 'paid', 
                 <p>{{ 'services.planChangeApplying' | transloco }}</p>
               }
               <p class="muted">#{{ order.id }} · {{ order.dateCreated | date: 'short' }}</p>
-              @if (canOrder() && order.planChangeOption === 'available') {
+              @if (canOpenVoip(order)) {
+                <a mat-stroked-button routerLink="/voip">
+                  {{ 'services.openVoip' | transloco }}
+                </a>
+              }
+              @if (canChangePlan(order, canOrder())) {
                 <button
                   mat-stroked-button
                   type="button"
@@ -217,8 +263,11 @@ const OPEN_STATUSES = new Set(['awaiting_approval', 'awaiting_payment', 'paid', 
           @for (offer of offers(); track offer.slug) {
             <article class="module-tile card">
               <span class="icon-badge"
-                ><mat-icon>{{ offer.kind === 'vps' ? 'dns' : 'language' }}</mat-icon></span
+                ><mat-icon>{{ kindIcon(offer.kind) }}</mat-icon></span
               >
+              @if (kindLabelKey(offer.kind); as kindKey) {
+                <span class="eyebrow">{{ kindKey | transloco }}</span>
+              }
               <h2>{{ text(offer).name }}</h2>
               @if (text(offer).summary) {
                 <p>{{ text(offer).summary }}</p>
@@ -229,6 +278,13 @@ const OPEN_STATUSES = new Set(['awaiting_approval', 'awaiting_payment', 'paid', 
                     <li>{{ feature }}</li>
                   }
                 </ul>
+              }
+              @if (offer.kind === 'pabx' && offer.extensionsLimit != null && offer.extensionsLimit > 0) {
+                <p>
+                  {{
+                    'services.pabxExtensionsIncluded' | transloco: { count: offer.extensionsLimit }
+                  }}
+                </p>
               }
               <p>
                 <strong>{{ offer.price | currency: offer.currency }}</strong>
@@ -320,6 +376,10 @@ export class ServicesPageComponent implements OnInit {
   /** Order whose plan options are open, and those options. */
   readonly planFor = signal<string | null>(null);
   readonly planOptions = signal<PortalPlanOption[]>([]);
+  readonly kindIcon = kindIcon;
+  readonly kindLabelKey = kindLabelKey;
+  readonly canChangePlan = canChangePlan;
+  readonly canOpenVoip = canOpenVoip;
 
   async ngOnInit(): Promise<void> {
     await Promise.all([this.loadOrders(), this.loadOffers()]);
