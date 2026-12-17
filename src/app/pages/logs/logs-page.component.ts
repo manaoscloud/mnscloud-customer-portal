@@ -10,7 +10,6 @@ export type LogsAccount = {
   LgaUUID: string;
   LgaID: string;
   LgaName: string;
-  ClusterName: string;
   LgaDailyCapMb: number | null;
   LgaWarnPercent: number;
   SourceCount: number;
@@ -67,7 +66,7 @@ type Items<T> = { items: T[] };
               <span class="icon-badge"><mat-icon>receipt_long</mat-icon></span>
               <span class="account-details">
                 <span class="account-name">{{ acc.LgaName }}</span>
-                <small>{{ acc.SourceCount }} {{ 'logs.sources' | transloco }} · {{ acc.ClusterName }}</small>
+                <small>{{ acc.SourceCount }} {{ 'logs.sources' | transloco }}</small>
               </span>
               <span class="usage">
                 <span class="usage-value">
