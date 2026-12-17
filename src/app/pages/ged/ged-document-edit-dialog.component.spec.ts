@@ -65,7 +65,7 @@ describe('GedDocumentEditDialogComponent assistance', () => {
     expect(component.issueDate).toBe('2025-01-02');
     expect(component.expiryDate).toBe('2027-04-05');
     expect(component.notes).toBe('Notas existentes');
-    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Sugestão gerada por IA: revise antes de salvar.');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Sugestão gerada por IA: revise antes de salvar');
   });
 
   it.each(['GED_ASSIST_LIMIT_REACHED', 'GED_AI_UNAVAILABLE'])('maps %s to its assist translation key', async (code) => {
