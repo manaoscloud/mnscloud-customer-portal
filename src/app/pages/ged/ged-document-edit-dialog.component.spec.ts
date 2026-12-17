@@ -68,7 +68,7 @@ describe('GedDocumentEditDialogComponent assistance', () => {
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('Sugestão gerada por IA: revise antes de salvar');
   });
 
-  it.each(['GED_ASSIST_LIMIT_REACHED', 'GED_AI_UNAVAILABLE'])('maps %s to its assist translation key', async (code) => {
+  it.each(['GED_ASSIST_LIMIT_REACHED', 'GED_AI_UNAVAILABLE', 'GED_ASSIST_FILE_TOO_LARGE'])('maps %s to its assist translation key', async (code) => {
     assist.mockRejectedValue(new ApiError('assist failed', 409, code));
     configure();
     const fixture = TestBed.createComponent(GedDocumentEditDialogComponent);
@@ -76,7 +76,9 @@ describe('GedDocumentEditDialogComponent assistance', () => {
     await fixture.componentInstance.assist();
 
     expect(fixture.componentInstance.error()?.key).toBe(
-      code === 'GED_ASSIST_LIMIT_REACHED' ? 'ged.assist.error.limit' : 'ged.assist.error.unavailable',
+      code === 'GED_ASSIST_LIMIT_REACHED'
+        ? 'ged.assist.error.limit'
+        : code === 'GED_AI_UNAVAILABLE' ? 'ged.assist.error.unavailable' : 'ged.assist.error.fileTooLarge',
     );
   });
 

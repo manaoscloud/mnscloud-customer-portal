@@ -2246,6 +2246,7 @@
   "ged.assist.error.limit": "Se alcanzó el límite de sugerencias para esta versión.",
   "ged.assist.error.unavailable": "Las sugerencias de IA no están disponibles temporalmente.",
   "ged.assist.error.accountLimit": "Se alcanzó el límite mensual de sugerencias de la cuenta.",
+  "ged.assist.error.fileTooLarge": "El archivo es demasiado grande para la sugerencia con IA (límite de 2 MB).",
   "ged.manage.document.notes": "Observaciones",
   "ged.manage.document.deleteTitle": "Eliminar documento",
   "ged.manage.document.deleteMessage": "¿Mover \"{{name}}\" a la papelera? Podrá restaurarlo después.",

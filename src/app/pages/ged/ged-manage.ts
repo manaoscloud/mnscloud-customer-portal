@@ -112,6 +112,7 @@ export function gedErrorKey(error: unknown, context: ErrorContext = {}): { key: 
       case 'GED_ASSIST_LIMIT_REACHED': return { key: 'ged.assist.error.limit' };
       case 'GED_AI_UNAVAILABLE': return { key: 'ged.assist.error.unavailable' };
       case 'GED_AI_LIMIT_REACHED': return { key: 'ged.assist.error.accountLimit' };
+      case 'GED_ASSIST_FILE_TOO_LARGE': return { key: 'ged.assist.error.fileTooLarge' };
     }
   }
   switch (error.code) {
