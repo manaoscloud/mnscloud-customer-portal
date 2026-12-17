@@ -132,6 +132,11 @@ export const routes: Routes = [
           import('./pages/webhost/webhost-page.component').then((m) => m.WebhostPageComponent),
       },
       {
+        path: 'website',
+        loadComponent: () =>
+          import('./pages/website/website-page.component').then((m) => m.WebsitePageComponent),
+      },
+      {
         path: 'voip',
         loadComponent: () =>
           import('./pages/voip/voip-page.component').then((m) => m.VoipPageComponent),
