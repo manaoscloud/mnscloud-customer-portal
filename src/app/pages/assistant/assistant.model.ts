@@ -1,5 +1,7 @@
 export type AssistantRole = 'user' | 'assistant';
 
+export type AssistantContext = 'isp';
+
 export type AssistantLink = {
   kind: 'screen' | 'article';
   title: string;
@@ -33,6 +35,7 @@ export type AssistantConversation = {
   conversationUUID: string;
   title: string;
   active: boolean;
+  context?: AssistantContext | null;
   createdAt: string;
   updatedAt: string;
 };

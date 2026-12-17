@@ -1,9 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
-import { provideTransloco, TranslocoService } from '@jsverse/transloco';
+import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { BehaviorSubject } from 'rxjs';
+import { provideTransloco } from '@jsverse/transloco';
+import ptBr from '../../../../public/i18n/pt-BR.json';
 import { AssistantPageComponent } from './assistant-page.component';
 import { AssistantService } from './assistant.service';
+import { PortalI18nService } from '../../core/i18n/portal-i18n.service';
 import type {
   AssistantConversation,
   AssistantMessage,
@@ -11,6 +14,7 @@ import type {
 } from './assistant.model';
 
 describe('AssistantPageComponent', () => {
+  let queryParams$: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
   let assistantServiceMock: {
     listConversations: ReturnType<typeof vi.fn>;
     getConversation: ReturnType<typeof vi.fn>;
@@ -94,14 +98,31 @@ describe('AssistantPageComponent', () => {
       deleteConversation: vi.fn().mockResolvedValue(undefined),
     };
 
+    queryParams$ = new BehaviorSubject(convertToParamMap({}));
     TestBed.configureTestingModule({
       imports: [AssistantPageComponent],
       providers: [
         provideRouter([]),
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            get snapshot() {
+              return { queryParamMap: queryParams$.value };
+            },
+            queryParamMap: queryParams$.asObservable(),
+          },
+        },
         provideTransloco({
           config: { defaultLang: 'pt-BR', availableLangs: ['pt-BR', 'en-US', 'es-ES'] },
         }),
         { provide: AssistantService, useValue: assistantServiceMock },
+        {
+          provide: PortalI18nService,
+          useValue: {
+            language: () => 'pt-BR',
+            t: (key: string) => (ptBr as Record<string, string>)[key] ?? key,
+          },
+        },
       ],
     });
   });
@@ -160,5 +181,87 @@ describe('AssistantPageComponent', () => {
     await component.confirmProposal('prop-1');
     expect(assistantServiceMock.confirmProposal).toHaveBeenCalledWith('prop-1');
     expect(component.messages()[0].proposals?.[0].status).toBe('executed');
+  });
+
+  it('activates ISP context from query params, prefills message, and sends context=isp', async () => {
+    queryParams$.next(
+      convertToParamMap({
+        context: 'isp',
+        subscription: 'sub-isp-1',
+        message: 'Estou sem internet',
+      }),
+    );
+
+    const fixture = TestBed.createComponent(AssistantPageComponent);
+    const component = fixture.componentInstance;
+    await component.ngOnInit();
+    fixture.detectChanges();
+
+    expect(component.isIspContext()).toBe(true);
+    expect(component.subscriptionUUID()).toBe('sub-isp-1');
+    expect(component.questionText).toBe('Estou sem internet');
+
+    const header = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="isp-context-header"]',
+    );
+    expect(header).toBeTruthy();
+
+    await component.submitQuestion();
+    expect(assistantServiceMock.startConversation).toHaveBeenCalledWith(
+      'Estou sem internet',
+      'pt-BR',
+      { context: 'isp', subscriptionUUID: 'sub-isp-1' },
+    );
+
+    component.questionText = 'Pode verificar?';
+    await component.submitQuestion();
+    expect(assistantServiceMock.ask).toHaveBeenCalledWith(
+      'conv-1',
+      'Pode verificar?',
+      'pt-BR',
+    );
+  });
+
+  it('renders localized label and confirm button for trust unlock and support ticket proposals', () => {
+    const fixture = TestBed.createComponent(AssistantPageComponent);
+    const component = fixture.componentInstance;
+    component.messages.set([
+      {
+        ...sampleAnswer,
+        proposals: [
+          {
+            proposalUUID: 'prop-unlock',
+            tool: 'isp.portal.subscriptions.trust_unlock',
+            targetLabel: 'Fibra 500M',
+            params: {},
+            status: 'proposed',
+            resultCode: null,
+            resultMessage: null,
+            expiresAt: null,
+          },
+          {
+            proposalUUID: 'prop-ticket',
+            tool: 'support.portal.tickets.create',
+            targetLabel: 'Conta #100',
+            params: {},
+            status: 'proposed',
+            resultCode: null,
+            resultMessage: null,
+            expiresAt: null,
+          },
+        ],
+      },
+    ]);
+    fixture.detectChanges();
+
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('assistant.proposals.trustUnlock');
+    expect(text).toContain('assistant.proposals.confirmTrustUnlock');
+    expect(text).toContain('Fibra 500M');
+    expect(text).toContain('assistant.proposals.createTicket');
+    expect(text).toContain('assistant.proposals.confirmCreateTicket');
+    expect(text).toContain('Conta #100');
+    expect(ptBr['assistant.proposals.trustUnlock']).toBeTruthy();
+    expect(ptBr['assistant.proposals.confirmCreateTicket']).toBeTruthy();
   });
 });

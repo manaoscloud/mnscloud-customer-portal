@@ -2502,5 +2502,15 @@
   "internet.workOrders.loadError": "No se pudieron cargar las órdenes de servicio en este momento.",
   "internet.workOrders.empty": "Ninguna orden de servicio abierta o reciente.",
   "internet.workOrders.scheduledAt": "Fecha programada",
-  "internet.workOrders.notScheduled": "Aún no programada"
+  "internet.workOrders.notScheduled": "Aún no programada",
+  "assistant.ispHeader": "Asistente de internet",
+  "assistant.ispSug1": "Estoy sin internet",
+  "assistant.ispSug2": "Verificar mis facturas pendientes",
+  "assistant.ispSug3": "Solicitar desbloqueo de confianza",
+  "assistant.proposals.trustUnlock": "Desbloqueo de confianza",
+  "assistant.proposals.confirmTrustUnlock": "Confirmar desbloqueo",
+  "assistant.proposals.createTicket": "Abrir ticket de soporte",
+  "assistant.proposals.confirmCreateTicket": "Confirmar ticket",
+  "internet.talkToAssistantAction": "Hablar con el asistente",
+  "internet.diagnose.assistantPrefill": "Estoy sin internet"
 }

@@ -1,14 +1,16 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   OnInit,
   computed,
   inject,
   signal,
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatIconModule } from '@angular/material/icon';
@@ -19,6 +21,7 @@ import { TranslocoPipe } from '@jsverse/transloco';
 import { AssistantService } from './assistant.service';
 import { PortalI18nService } from '../../core/i18n/portal-i18n.service';
 import type {
+  AssistantContext,
   AssistantConversation,
   AssistantMessage,
   AssistantProposal,
@@ -91,6 +94,12 @@ import type {
         </aside>
 
         <main class="chat-main">
+          @if (isIspContext()) {
+            <div class="isp-context-header" data-testid="isp-context-header">
+              <mat-icon>router</mat-icon>
+              <span>{{ 'assistant.ispHeader' | transloco }}</span>
+            </div>
+          }
           <div class="messages-area">
             @if (messages().length === 0 && !asking()) {
               <div class="welcome-box">
@@ -138,20 +147,23 @@ import type {
                         <div class="proposal-card">
                           <div class="proposal-header">
                             <mat-icon>bolt</mat-icon>
-                            <strong>{{ 'assistant.actionRequired' | transloco }}</strong>
+                            <strong>{{ (proposalLabelKey(prop.tool) ?? 'assistant.actionRequired') | transloco }}</strong>
                           </div>
                           <div class="proposal-body">
-                            <p class="target-label">{{ prop.targetLabel || prop.tool }}</p>
+                            @if (prop.targetLabel || !proposalLabelKey(prop.tool)) {
+                              <p class="target-label">{{ prop.targetLabel || prop.tool }}</p>
+                            }
                             @if (prop.status === 'proposed') {
                               <div class="proposal-actions">
                                 <button
                                   mat-flat-button
                                   color="primary"
                                   type="button"
+                                  data-testid="proposal-confirm-btn"
                                   [disabled]="operatingProposal() === prop.proposalUUID"
                                   (click)="confirmProposal(prop.proposalUUID)"
                                 >
-                                  {{ 'assistant.confirm' | transloco }}
+                                  {{ proposalConfirmKey(prop.tool) | transloco }}
                                 </button>
                                 <button
                                   mat-stroked-button
@@ -321,6 +333,22 @@ import type {
       display: flex;
       flex-direction: column;
       overflow: hidden;
+    }
+    .isp-context-header {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.65rem 1.25rem;
+      border-bottom: 1px solid var(--mat-sys-outline-variant, #e0e0e0);
+      background: var(--mat-sys-surface-container-low, #fafafa);
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--mat-sys-primary, #1976d2);
+    }
+    .isp-context-header mat-icon {
+      font-size: 1.15rem;
+      width: 1.15rem;
+      height: 1.15rem;
     }
     .messages-area {
       flex: 1;
@@ -581,6 +609,8 @@ import type {
 export class AssistantPageComponent implements OnInit {
   private readonly assistantService = inject(AssistantService);
   private readonly i18n = inject(PortalI18nService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly destroyRef = inject(DestroyRef);
 
   readonly conversations = signal<AssistantConversation[]>([]);
   readonly selectedConversationUUID = signal<string | null>(null);
@@ -589,17 +619,56 @@ export class AssistantPageComponent implements OnInit {
   readonly loadingMessages = signal(false);
   readonly asking = signal(false);
   readonly operatingProposal = signal<string | null>(null);
+  readonly context = signal<AssistantContext | null>(null);
+  readonly subscriptionUUID = signal<string | null>(null);
+
+  readonly activeContext = computed<AssistantContext | null>(() => {
+    const selected = this.selectedConversationUUID();
+    if (selected) {
+      const conv = this.conversations().find((c) => c.conversationUUID === selected);
+      if (conv?.context) return conv.context;
+    }
+    return this.context();
+  });
+
+  readonly isIspContext = computed(() => this.activeContext() === 'isp');
 
   questionText = '';
 
-  readonly defaultSuggestions = computed(() => [
-    this.i18n.t('assistant.sug1'),
-    this.i18n.t('assistant.sug2'),
-    this.i18n.t('assistant.sug3'),
-  ]);
+  readonly defaultSuggestions = computed(() => {
+    if (this.isIspContext()) {
+      return [
+        this.i18n.t('assistant.ispSug1'),
+        this.i18n.t('assistant.ispSug2'),
+        this.i18n.t('assistant.ispSug3'),
+      ];
+    }
+    return [
+      this.i18n.t('assistant.sug1'),
+      this.i18n.t('assistant.sug2'),
+      this.i18n.t('assistant.sug3'),
+    ];
+  });
 
   async ngOnInit(): Promise<void> {
+    this.applyQueryParams(this.route.snapshot.queryParamMap);
+    this.route.queryParamMap
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((params) => this.applyQueryParams(params));
     await this.loadConversations();
+  }
+
+  private applyQueryParams(params: { get(name: string): string | null }): void {
+    const rawContext = params.get('context');
+    this.context.set(rawContext === 'isp' ? 'isp' : null);
+
+    const rawSub = params.get('subscription')?.trim() || null;
+    this.subscriptionUUID.set(rawSub);
+
+    const prefill = params.get('message')?.trim();
+    if (prefill && !this.questionText && this.messages().length === 0) {
+      this.questionText = prefill;
+    }
   }
 
   async loadConversations(): Promise<void> {
@@ -653,7 +722,16 @@ export class AssistantPageComponent implements OnInit {
         const res = await this.assistantService.ask(activeUUID, text, locale);
         this.messages.update((prev) => [...prev, res.question, res.answer]);
       } else {
-        const res = await this.assistantService.startConversation(text, locale);
+        const context = this.activeContext();
+        const subscriptionUUID = this.subscriptionUUID();
+        const requestOptions =
+          context || subscriptionUUID
+            ? {
+                ...(context ? { context } : {}),
+                ...(subscriptionUUID ? { subscriptionUUID } : {}),
+              }
+            : undefined;
+        const res = await this.assistantService.startConversation(text, locale, requestOptions);
         if (res.conversation) {
           this.selectedConversationUUID.set(res.conversation.conversationUUID);
           this.conversations.update((prev) => [res.conversation!, ...prev]);
@@ -682,6 +760,28 @@ export class AssistantPageComponent implements OnInit {
       ]);
     } finally {
       this.asking.set(false);
+    }
+  }
+
+  proposalLabelKey(tool: string): string | null {
+    switch (tool) {
+      case 'isp.portal.subscriptions.trust_unlock':
+        return 'assistant.proposals.trustUnlock';
+      case 'support.portal.tickets.create':
+        return 'assistant.proposals.createTicket';
+      default:
+        return null;
+    }
+  }
+
+  proposalConfirmKey(tool: string): string {
+    switch (tool) {
+      case 'isp.portal.subscriptions.trust_unlock':
+        return 'assistant.proposals.confirmTrustUnlock';
+      case 'support.portal.tickets.create':
+        return 'assistant.proposals.confirmCreateTicket';
+      default:
+        return 'assistant.confirm';
     }
   }
 

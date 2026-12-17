@@ -15,11 +15,16 @@ const CONV: AssistantConversation = {
 describe('AssistantService', () => {
   let service: AssistantService;
   let apiGet: ReturnType<typeof vi.fn>;
+  let apiPost: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     apiGet = vi.fn();
+    apiPost = vi.fn();
     TestBed.configureTestingModule({
-      providers: [AssistantService, { provide: ApiService, useValue: { get: apiGet } }],
+      providers: [
+        AssistantService,
+        { provide: ApiService, useValue: { get: apiGet, post: apiPost } },
+      ],
     });
     service = TestBed.inject(AssistantService);
   });
@@ -43,5 +48,34 @@ describe('AssistantService', () => {
     await expect(service.listConversations()).resolves.toEqual([]);
     apiGet.mockResolvedValue({});
     await expect(service.listConversations()).resolves.toEqual([]);
+  });
+
+  it('sends context=isp and subscriptionUUID when starting an ISP conversation and omits them on messages', async () => {
+    apiPost.mockResolvedValue({ data: { conversation: CONV } });
+    await service.startConversation('Estou sem internet', 'pt-BR', {
+      context: 'isp',
+      subscriptionUUID: 'sub-isp-1',
+    });
+    expect(apiPost).toHaveBeenCalledWith('customer-portal/assistant/conversations', {
+      question: 'Estou sem internet',
+      locale: 'pt-BR',
+      context: 'isp',
+      subscriptionUUID: 'sub-isp-1',
+    });
+
+    await service.ask('conv-1', 'Pode verificar?', 'pt-BR');
+    expect(apiPost).toHaveBeenCalledWith('customer-portal/assistant/conversations/conv-1/messages', {
+      question: 'Pode verificar?',
+      locale: 'pt-BR',
+    });
+  });
+
+  it('omits context when not provided', async () => {
+    apiPost.mockResolvedValue({ data: { conversation: CONV } });
+    await service.startConversation('Olá', 'pt-BR');
+    expect(apiPost).toHaveBeenCalledWith('customer-portal/assistant/conversations', {
+      question: 'Olá',
+      locale: 'pt-BR',
+    });
   });
 });
