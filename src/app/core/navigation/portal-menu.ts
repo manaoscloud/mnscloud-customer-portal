@@ -21,6 +21,7 @@ export const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
       { path: '/storage', icon: 'cloud', label: 'nav.storage' },
       { path: '/smtp', icon: 'mail', label: 'nav.smtp' },
       { path: '/webhost', icon: 'language', label: 'nav.webhost' },
+      { path: '/website', icon: 'web', label: 'nav.website' },
       { path: '/voip', icon: 'phone_in_talk', label: 'nav.voip' },
       { path: '/security', icon: 'security', label: 'nav.security' },
       { path: '/isp-provider', icon: 'business', label: 'nav.ispProvider' },
