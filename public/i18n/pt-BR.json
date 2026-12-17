@@ -2246,6 +2246,7 @@
   "ged.assist.error.limit": "O limite de sugestões para esta versão foi atingido.",
   "ged.assist.error.unavailable": "A sugestão por IA está temporariamente indisponível.",
   "ged.assist.error.accountLimit": "O limite mensal de sugestões da conta foi atingido.",
+  "ged.assist.error.fileTooLarge": "O arquivo é grande demais para a sugestão com IA (limite de 2 MB).",
   "ged.manage.document.notes": "Observações",
   "ged.manage.document.deleteTitle": "Excluir documento",
   "ged.manage.document.deleteMessage": "Mover \"{{name}}\" para a lixeira? Você poderá restaurá-lo depois.",

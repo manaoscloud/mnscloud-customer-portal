@@ -2246,6 +2246,7 @@
   "ged.assist.error.limit": "The suggestion limit for this version has been reached.",
   "ged.assist.error.unavailable": "AI suggestions are temporarily unavailable.",
   "ged.assist.error.accountLimit": "The account's monthly suggestion limit has been reached.",
+  "ged.assist.error.fileTooLarge": "The file is too large for the AI suggestion (2 MB limit).",
   "ged.manage.document.notes": "Notes",
   "ged.manage.document.deleteTitle": "Delete document",
   "ged.manage.document.deleteMessage": "Move \"{{name}}\" to the trash? You can restore it later.",
