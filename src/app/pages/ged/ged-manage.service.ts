@@ -17,6 +17,16 @@ import { GedAuditPage, GedAuditVerify, GedRetentionPage, RetentionFilter } from 
 type ListBody<T> = T[] | { items?: T[] };
 const itemsOf = <T>(body: ListBody<T>): T[] => (Array.isArray(body) ? body : (body?.items ?? []));
 
+export type GedAssistSuggestion = {
+  title: string;
+  documentTypeUUID: string | null;
+  documentTypeName: string | null;
+  issueDate: string | null;
+  expiryDate: string | null;
+  summary: string | null;
+  warning: string | null;
+};
+
 /** Reads and dialog-driven actions of the self-managed GED account (customer mode). */
 @Injectable({ providedIn: 'root' })
 export class GedManageService {
@@ -36,6 +46,11 @@ export class GedManageService {
   async documentTypes(): Promise<DocumentType[]> {
     if (!this.types) this.types = unwrap<{ types?: DocumentType[] }>(await this.api.get('customer-portal/ged/upload-options')).types ?? [];
     return this.types;
+  }
+  async assist(documentUUID: string, versionUUID: string): Promise<GedAssistSuggestion> {
+    return unwrap<GedAssistSuggestion>(await this.api.post(
+      `customer-portal/ged/documents/${encodeURIComponent(documentUUID)}/versions/${encodeURIComponent(versionUUID)}/assist`,
+    ));
   }
   async portalUsers(accountUUID: string): Promise<GedPortalUser[]> {
     return itemsOf(unwrap<ListBody<GedPortalUser>>(await this.api.get(`customer-portal/ged/accounts/${encodeURIComponent(accountUUID)}/users?limit=200&offset=0`)));
