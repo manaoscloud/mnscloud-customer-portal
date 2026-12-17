@@ -2510,5 +2510,15 @@
   "internet.workOrders.loadError": "Could not load work orders right now.",
   "internet.workOrders.empty": "No open or recent work orders.",
   "internet.workOrders.scheduledAt": "Scheduled date",
-  "internet.workOrders.notScheduled": "Not yet scheduled"
+  "internet.workOrders.notScheduled": "Not yet scheduled",
+  "assistant.ispHeader": "Internet assistant",
+  "assistant.ispSug1": "No internet connection",
+  "assistant.ispSug2": "Check my open invoices",
+  "assistant.ispSug3": "Request trust unlock",
+  "assistant.proposals.trustUnlock": "Trust unlock",
+  "assistant.proposals.confirmTrustUnlock": "Confirm unlock",
+  "assistant.proposals.createTicket": "Open support ticket",
+  "assistant.proposals.confirmCreateTicket": "Confirm ticket",
+  "internet.talkToAssistantAction": "Talk to assistant",
+  "internet.diagnose.assistantPrefill": "No internet connection"
 }

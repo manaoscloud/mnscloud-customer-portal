@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { of } from 'rxjs';
@@ -1153,6 +1153,21 @@ describe('InternetPageComponent', () => {
     expect(ticketLink?.getAttribute('href')).toContain('/support?new=1&subscription=sub-1');
   });
 
+  it('renders a talk to assistant link per subscription targeting /assistant?context=isp&subscription=<uuid>', async () => {
+    const fixture = TestBed.createComponent(InternetPageComponent);
+    await fixture.componentInstance.load();
+    fixture.detectChanges();
+
+    const assistantLink = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="talk-to-assistant-btn"]',
+    ) as HTMLAnchorElement | null;
+    expect(assistantLink).toBeTruthy();
+    expect(assistantLink?.textContent).toContain(en['internet.talkToAssistantAction']);
+    expect(assistantLink?.getAttribute('href')).toContain(
+      '/assistant?context=isp&subscription=sub-1',
+    );
+  });
+
   describe('diagnose flow', () => {
     function mockDiagnoseApi(
       onDiagnose: () => Promise<{ data: CustomerPortalIspDiagnose }>,
@@ -1391,6 +1406,40 @@ describe('InternetPageComponent', () => {
       fixture.detectChanges();
 
       expect(fixture.componentInstance.endSuspensionTarget()?.suspension.holdUUID).toBe('hold-9');
+    });
+
+    it('renders talk to assistant link in diagnose modal only when outcome is not normal', async () => {
+      const { dialogEl: normalDialog } = await openDiagnoseDialog(
+        makeDiagnose({ outcome: 'normal' }),
+      );
+      expect(normalDialog.querySelector('[data-testid="diagnose-assistant-btn"]')).toBeNull();
+
+      const { fixture, dialogEl: offlineDialog } = await openDiagnoseDialog(
+        makeDiagnose({
+          outcome: 'offline',
+          connection: { metricsAvailable: 1, isOnline: 0, lastObservedAt: '2026-12-15T08:00:00Z' },
+        }),
+      );
+      const btn = offlineDialog.querySelector(
+        '[data-testid="diagnose-assistant-btn"]',
+      ) as HTMLAnchorElement | null;
+      expect(btn).toBeTruthy();
+      expect(btn?.textContent).toContain(en['internet.talkToAssistantAction']);
+      const href = btn?.getAttribute('href') ?? '';
+      expect(href).toContain('/assistant?');
+      expect(href).toContain('context=isp');
+      expect(href).toContain('subscription=sub-1');
+      expect(href).toContain(
+        `message=${encodeURIComponent(en['internet.diagnose.assistantPrefill'])}`,
+      );
+
+      const router = TestBed.inject(Router);
+      vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
+
+      btn?.click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(fixture.componentInstance.diagnoseTarget()).toBeNull();
     });
   });
 

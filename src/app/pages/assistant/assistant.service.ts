@@ -1,10 +1,16 @@
 import { Injectable, inject } from '@angular/core';
 import { ApiService } from '../../services/api.service';
 import type {
+  AssistantContext,
   AssistantConversation,
   AssistantMessage,
   AssistantProposal,
 } from './assistant.model';
+
+export type AssistantRequestOptions = {
+  context?: AssistantContext | null;
+  subscriptionUUID?: string | null;
+};
 
 export type ConversationDetails = {
   conversation: AssistantConversation;
@@ -38,22 +44,40 @@ export class AssistantService {
     return res.data;
   }
 
-  async startConversation(question: string, locale = 'pt-BR'): Promise<AskResponse> {
+  async startConversation(
+    question: string,
+    locale = 'pt-BR',
+    options?: AssistantRequestOptions,
+  ): Promise<AskResponse> {
+    const body: {
+      question: string;
+      locale: string;
+      context?: AssistantContext;
+      subscriptionUUID?: string;
+    } = {
+      question,
+      locale,
+    };
+    if (options?.context) {
+      body.context = options.context;
+    }
+    if (options?.subscriptionUUID) {
+      body.subscriptionUUID = options.subscriptionUUID;
+    }
     const res = await this.api.post<{ data: AskResponse }>(
       'customer-portal/assistant/conversations',
-      { question, locale },
+      body,
     );
     return res.data;
   }
 
-  async ask(
-    conversationUUID: string,
-    question: string,
-    locale = 'pt-BR',
-  ): Promise<AskResponse> {
+  async ask(conversationUUID: string, question: string, locale = 'pt-BR'): Promise<AskResponse> {
     const res = await this.api.post<{ data: AskResponse }>(
       `customer-portal/assistant/conversations/${conversationUUID}/messages`,
-      { question, locale },
+      {
+        question,
+        locale,
+      },
     );
     return res.data;
   }

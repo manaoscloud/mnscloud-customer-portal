@@ -478,6 +478,16 @@ type DiagnoseOutcomeView = {
                 <mat-icon>confirmation_number</mat-icon>
                 {{ 'internet.openTicketAction' | transloco }}
               </a>
+
+              <a
+                matButton="outlined"
+                routerLink="/assistant"
+                [queryParams]="{ context: 'isp', subscription: sub.subscriptionUUID }"
+                data-testid="talk-to-assistant-btn"
+              >
+                <mat-icon>smart_toy</mat-icon>
+                {{ 'internet.talkToAssistantAction' | transloco }}
+              </a>
             </div>
 
             <section class="usage-section" [attr.data-usage-for]="sub.subscriptionUUID">
@@ -1220,6 +1230,19 @@ type DiagnoseOutcomeView = {
                         : 'internet.diagnose.actions.openTicket') | transloco
                     }}
                   </button>
+                }
+
+                @if (diag.outcome !== 'normal') {
+                  <a
+                    matButton="outlined"
+                    routerLink="/assistant"
+                    [queryParams]="diagnoseAssistantQueryParams(target.subscriptionUUID)"
+                    (click)="closeDialogs()"
+                    data-testid="diagnose-assistant-btn"
+                  >
+                    <mat-icon>smart_toy</mat-icon>
+                    {{ 'internet.talkToAssistantAction' | transloco }}
+                  </a>
                 }
               </div>
             }
@@ -2396,6 +2419,18 @@ export class InternetPageComponent {
         this.diagnosing.set(false);
       }
     }
+  }
+
+  diagnoseAssistantQueryParams(subscriptionUUID: string): {
+    context: 'isp';
+    subscription: string;
+    message: string;
+  } {
+    return {
+      context: 'isp',
+      subscription: subscriptionUUID,
+      message: this.i18n.t('internet.diagnose.assistantPrefill'),
+    };
   }
 
   viewInvoicesFromDiagnose(sub: CustomerPortalIspSubscription): void {
