@@ -3,14 +3,14 @@
   "repository": "manaoscloud/mnscloud-customer-portal",
   "channels": {
     "stable": {
-      "version": "0.1.23",
-      "ref": "v0.1.23",
-      "releasedAt": "2026-10-26T07:47:14Z",
+      "version": "0.1.124",
+      "ref": "v0.1.124",
+      "releasedAt": "2026-12-17T23:10:13Z",
       "minimumVersion": "0.1.0",
       "artifact": {
-        "name": "mnscloud-customer-portal-web-v0.1.23.tar.gz",
-        "sha256": "8a7f6d57bf173f9a7742940ea70273a436273d3bbead22115f34faa33aa4cd90",
-        "sizeBytes": 773838,
+        "name": "mnscloud-customer-portal-web-v0.1.124.tar.gz",
+        "sha256": "f13caffd02c5f663e62023ebb847bf62be70f881ddbc6d0c2f48ef15d162e9bb",
+        "sizeBytes": 1761650,
         "contentType": "application/gzip"
       }
     }
