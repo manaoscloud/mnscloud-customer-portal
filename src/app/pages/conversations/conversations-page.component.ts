@@ -261,6 +261,7 @@ type MessageList = {
   `],
 })
 export class ConversationsPageComponent {
+  readonly ticketStatusKey = ticketStatusKey;
   private readonly api = inject(ApiService);
   readonly conversations = signal<PublishedConversation[]>([]);
   readonly loading = signal(false);

@@ -211,6 +211,7 @@ describe('SupportTicketDialogComponent', () => {
 describe('SupportTicketDetailComponent', () => {
   let paramMap$: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
   let supportMock: {
+    listTicketConversationMessages: ReturnType<typeof vi.fn>;
     getTicket: ReturnType<typeof vi.fn>;
     replyTicket: ReturnType<typeof vi.fn>;
     closeTicket: ReturnType<typeof vi.fn>;
@@ -220,6 +221,7 @@ describe('SupportTicketDetailComponent', () => {
     paramMap$ = new BehaviorSubject(convertToParamMap({ uuid: 't-1' }));
     supportMock = {
       getTicket: vi.fn().mockResolvedValue(TICKET_DETAIL),
+      listTicketConversationMessages: vi.fn().mockResolvedValue({ items: [], nextBefore: null, limit: 50 }),
       replyTicket: vi.fn().mockResolvedValue({
         ...TICKET_DETAIL,
         status: 'open',

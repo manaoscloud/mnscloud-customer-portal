@@ -413,12 +413,14 @@ export class SupportTicketDetailComponent implements OnInit {
     try {
       const detail = await this.support.getTicket(uuid);
       this.ticket.set(detail);
-      await this.loadConversationMessages(uuid);
     } catch (error) {
       this.errorKey.set(mapSupportPortalErrorKey(error, 'support.errors.loadFailed'));
+      return;
     } finally {
       this.loading.set(false);
     }
+    // The conversation history is secondary: its failure never hides the ticket.
+    await this.loadConversationMessages(uuid);
   }
 
   async loadConversationMessages(uuid = this.currentUuid, before?: string | null): Promise<void> {
