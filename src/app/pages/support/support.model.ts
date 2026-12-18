@@ -49,6 +49,28 @@ export interface SupportTicketDetail extends SupportTicketSummary {
   events: SupportTicketEvent[];
 }
 
+export interface SupportTicketConversationMessage {
+  conversationUUID: string;
+  messageUUID: string;
+  direction: string;
+  authorKind: string;
+  authorName: string | null;
+  body: string | null;
+  media: string | null;
+  mediaPending: boolean;
+  attachmentReference: string | null;
+  pendingAttachmentReference: string | null;
+  mediaImportState: string | null;
+  mediaImportNextAt: string | null;
+  createdAt: string;
+}
+
+export interface SupportTicketConversationMessagePage {
+  items: SupportTicketConversationMessage[];
+  nextBefore: string | null;
+  limit: number;
+}
+
 export interface SupportTicketListPage {
   items: SupportTicketSummary[];
   total: number;
@@ -81,6 +103,28 @@ function toStringOrNull(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   return trimmed ? trimmed : null;
+}
+
+export function normalizeTicketConversationMessage(
+  raw: Record<string, unknown>,
+): SupportTicketConversationMessage {
+  return {
+    conversationUUID: String(raw['conversationUUID'] ?? raw['ConversationUUID'] ?? ''),
+    messageUUID: String(raw['messageUUID'] ?? raw['MessageUUID'] ?? ''),
+    direction: String(raw['direction'] ?? raw['Direction'] ?? ''),
+    authorKind: String(raw['authorKind'] ?? raw['AuthorKind'] ?? ''),
+    authorName: toStringOrNull(raw['authorName'] ?? raw['AuthorName']),
+    body: toStringOrNull(raw['body'] ?? raw['Body']),
+    media: toStringOrNull(raw['media'] ?? raw['Media']),
+    mediaPending: toBoolean(raw['mediaPending'] ?? raw['MediaPending']),
+    attachmentReference: toStringOrNull(raw['attachmentReference'] ?? raw['AttachmentReference']),
+    pendingAttachmentReference: toStringOrNull(
+      raw['pendingAttachmentReference'] ?? raw['PendingAttachmentReference'],
+    ),
+    mediaImportState: toStringOrNull(raw['mediaImportState'] ?? raw['MediaImportState']),
+    mediaImportNextAt: toStringOrNull(raw['mediaImportNextAt'] ?? raw['MediaImportNextAt']),
+    createdAt: String(raw['createdAt'] ?? raw['CreatedAt'] ?? ''),
+  };
 }
 
 export function normalizeTicketType(raw: Record<string, unknown>): SupportTicketType {

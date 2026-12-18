@@ -19,6 +19,7 @@ import { PortalI18nService } from '../../core/i18n/portal-i18n.service';
 import { SupportService } from './support.service';
 import {
   type SupportTicketDetail,
+  type SupportTicketConversationMessage,
   eventAuthorKey,
   mapSupportPortalErrorKey,
   ticketStatusBadgeClass,
@@ -154,6 +155,52 @@ import {
           }
         </section>
 
+        <section class="card conversation-history-card">
+          <h2>{{ 'support.detail.conversationHistoryTitle' | transloco }}</h2>
+          @if (conversationHistoryLoading() && conversationMessages().length === 0) {
+            <p class="muted" role="status">{{ 'support.detail.conversationHistoryLoading' | transloco }}</p>
+          } @else if (conversationMessages().length === 0) {
+            <p class="muted">{{ 'support.detail.noConversationMessages' | transloco }}</p>
+          } @else {
+            <ol class="conversation-message-list">
+              @for (message of conversationMessages(); track message.messageUUID) {
+                <li class="conversation-message">
+                  <div class="conversation-message-header">
+                    <span>
+                      {{ message.authorName || ('support.detail.conversationAuthor' | transloco) }}
+                    </span>
+                    <span class="timeline-date">{{ formatDateTime(message.createdAt) }}</span>
+                  </div>
+                  @if (message.body) {
+                    <p class="pre-wrap timeline-message">{{ message.body }}</p>
+                  }
+                  @if (message.media || message.attachmentReference || message.pendingAttachmentReference) {
+                    <p class="conversation-attachment">
+                      {{ 'support.detail.attachment' | transloco }}
+                      @if (message.attachmentReference || message.media) {
+                        <span>{{ message.attachmentReference || message.media }}</span>
+                      } @else {
+                        <span>{{ 'support.detail.attachmentPending' | transloco }}</span>
+                      }
+                    </p>
+                  }
+                </li>
+              }
+            </ol>
+            @if (conversationHistoryNextBefore()) {
+              <button
+                matButton="outlined"
+                type="button"
+                class="load-more"
+                (click)="loadMoreConversationMessages()"
+                [disabled]="conversationHistoryLoading()"
+              >
+                {{ (conversationHistoryLoading() ? 'support.detail.loadingMore' : 'support.detail.loadMore') | transloco }}
+              </button>
+            }
+          }
+        </section>
+
         @if (actionErrorKey(); as actErr) {
           <p class="card notice" role="alert">{{ actErr | transloco }}</p>
         }
@@ -243,6 +290,7 @@ import {
       }
       .description-card,
       .timeline-card,
+      .conversation-history-card,
       .reply-card {
         margin-bottom: 16px;
       }
@@ -289,6 +337,35 @@ import {
       .muted {
         opacity: 0.75;
       }
+      .conversation-message-list {
+        list-style: none;
+        padding: 0;
+        margin: 12px 0 0;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .conversation-message {
+        padding: 12px;
+        border-radius: 8px;
+        border: 1px solid var(--mat-sys-outline-variant, #e0e0e0);
+      }
+      .conversation-message-header {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 8px;
+        font-size: 0.9rem;
+        font-weight: 600;
+      }
+      .conversation-attachment {
+        margin: 8px 0 0;
+        font-size: 0.875rem;
+        opacity: 0.8;
+      }
+      .load-more {
+        margin-top: 16px;
+      }
     `,
   ],
 })
@@ -306,6 +383,9 @@ export class SupportTicketDetailComponent implements OnInit {
   readonly replying = signal(false);
   readonly closing = signal(false);
   readonly confirmingClose = signal(false);
+  readonly conversationMessages = signal<SupportTicketConversationMessage[]>([]);
+  readonly conversationHistoryNextBefore = signal<string | null>(null);
+  readonly conversationHistoryLoading = signal(false);
 
   replyMessage = '';
   private currentUuid = '';
@@ -328,14 +408,45 @@ export class SupportTicketDetailComponent implements OnInit {
     this.errorKey.set(null);
     this.actionErrorKey.set(null);
     this.confirmingClose.set(false);
+    this.conversationMessages.set([]);
+    this.conversationHistoryNextBefore.set(null);
     try {
       const detail = await this.support.getTicket(uuid);
       this.ticket.set(detail);
+      await this.loadConversationMessages(uuid);
     } catch (error) {
       this.errorKey.set(mapSupportPortalErrorKey(error, 'support.errors.loadFailed'));
     } finally {
       this.loading.set(false);
     }
+  }
+
+  async loadConversationMessages(uuid = this.currentUuid, before?: string | null): Promise<void> {
+    if (!uuid || this.conversationHistoryLoading()) return;
+    this.conversationHistoryLoading.set(true);
+    try {
+      const page = await this.support.listTicketConversationMessages(uuid, 50, before);
+      const merged = before
+        ? [...page.items, ...this.conversationMessages()]
+        : page.items;
+      const unique = new Map(merged.map((message) => [message.messageUUID, message]));
+      this.conversationMessages.set(
+        [...unique.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+      );
+      this.conversationHistoryNextBefore.set(page.nextBefore);
+    } catch {
+      if (!before) {
+        this.conversationMessages.set([]);
+        this.conversationHistoryNextBefore.set(null);
+      }
+    } finally {
+      this.conversationHistoryLoading.set(false);
+    }
+  }
+
+  loadMoreConversationMessages(): void {
+    const before = this.conversationHistoryNextBefore();
+    if (before) void this.loadConversationMessages(this.currentUuid, before);
   }
 
   async submitReply(): Promise<void> {
