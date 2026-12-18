@@ -24,6 +24,20 @@ export const routes: Routes = [
     children: [{ path: '', component: ConnectionTestPageComponent }],
   },
   {
+    // Public: new visitors can subscribe to an ISP plan without signing in.
+    path: 'assinar',
+    component: GuestLayoutComponent,
+    children: [
+      {
+        path: '',
+        loadComponent: () =>
+          import('./pages/internet/public-signup-page.component').then(
+            (m) => m.PublicSignupPageComponent,
+          ),
+      },
+    ],
+  },
+  {
     path: '',
     component: PortalLayoutComponent,
     canActivate: [authGuard],

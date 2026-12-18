@@ -135,4 +135,13 @@ describe('LoginPageComponent required fields', () => {
 
     expect(navigate).toHaveBeenCalledWith(['/profile'], { queryParams: { returnUrl: target } });
   });
+
+  it('renders a link to the public /assinar signup page', () => {
+    const fixture = TestBed.createComponent(LoginPageComponent);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const link = el.querySelector('a[href="/assinar"]');
+    expect(link).not.toBeNull();
+    expect(link?.textContent).toContain('Sign up for internet');
+  });
 });

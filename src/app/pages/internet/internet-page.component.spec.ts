@@ -1739,5 +1739,59 @@ describe('InternetPageComponent', () => {
       expect(apiGet).toHaveBeenCalledWith('customer-portal/isp/subscriptions/sub-1/requests');
       expect(apiGet).toHaveBeenCalledWith('customer-portal/isp/subscriptions/sub-1/work-orders');
     });
+
+    it('shows the signup CTA for owners even when they have no subscriptions yet and hides it for plain users', async () => {
+      apiGet.mockImplementation((endpoint: string) => {
+        if (endpoint === 'customer-portal/isp/subscriptions') {
+          return Promise.resolve({ data: { items: [] } });
+        }
+        if (endpoint === 'customer-portal/isp/signup/plans') {
+          return Promise.resolve({ data: { items: [] } });
+        }
+        return Promise.resolve({ data: {} });
+      });
+
+      TestBed.overrideProvider(AuthService, {
+        useValue: { user: () => ({ role: 'CUSTOMER_OWNER' }) },
+      });
+
+      const ownerFixture = TestBed.createComponent(InternetPageComponent);
+      await ownerFixture.componentInstance.load();
+      ownerFixture.detectChanges();
+
+      const ownerEl = ownerFixture.nativeElement as HTMLElement;
+      const openBtn = ownerEl.querySelector(
+        '[data-testid="open-signup-wizard-btn"]',
+      ) as HTMLButtonElement;
+      expect(openBtn).not.toBeNull();
+      expect(ownerEl.querySelector('[data-testid="empty-signup-wizard-btn"]')).not.toBeNull();
+
+      openBtn.click();
+      ownerFixture.detectChanges();
+      expect(ownerEl.querySelector('mcp-isp-signup-wizard')).not.toBeNull();
+
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        imports: [
+          InternetPageComponent,
+          TranslocoTestingModule.forRoot({
+            langs: { 'en-US': en },
+            translocoConfig: { availableLangs: ['en-US'], defaultLang: 'en-US' },
+            preloadLangs: true,
+          }),
+        ],
+        providers: [
+          provideRouter([]),
+          { provide: ApiService, useValue: { get: apiGet, post: vi.fn() } },
+          { provide: AuthService, useValue: { user: () => ({ role: 'CUSTOMER_USER' }) } },
+        ],
+      });
+      const userFixture = TestBed.createComponent(InternetPageComponent);
+      await userFixture.componentInstance.load();
+      userFixture.detectChanges();
+      const userEl = userFixture.nativeElement as HTMLElement;
+      expect(userEl.querySelector('[data-testid="open-signup-wizard-btn"]')).toBeNull();
+      expect(userEl.querySelector('[data-testid="empty-signup-wizard-btn"]')).toBeNull();
+    });
   });
 });
