@@ -2680,5 +2680,8 @@
   "website.editor.page.about": "Sobre",
   "website.editor.page.contact": "Contato",
   "website.editor.page.ethics": "Ética",
-  "website.editor.page.careers": "Carreiras"
+  "website.editor.page.careers": "Carreiras",
+  "website.editor.network": "Rede",
+  "website.editor.validFrom": "Válida a partir de",
+  "website.editor.validUntil": "Válida até"
 }
