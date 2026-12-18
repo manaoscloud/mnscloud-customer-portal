@@ -35,6 +35,8 @@ export type PortalOrder = {
   planChangeAt?: string | null;
   planChangeOfferTexts?: Partial<Record<PortalLanguage, OfferText>> | null;
   planChangePrice?: number | null;
+  /** Whether the portal caller has the website.sites.read rule (older APIs omit it). */
+  websiteSitesRead?: boolean | number | null;
 };
 
 /** A plan an order can move to (GET /customer-portal/orders/:uuid/plan-options). */
@@ -96,6 +98,8 @@ export function kindIcon(kind: string | null | undefined): string {
       return 'dns';
     case 'pabx':
       return 'phone_in_talk';
+    case 'site':
+      return 'web';
     default:
       return 'language';
   }
@@ -110,6 +114,8 @@ export function kindLabelKey(kind: string | null | undefined): string | null {
       return 'services.kind.webhost';
     case 'pabx':
       return 'services.kind.pabx';
+    case 'site':
+      return 'services.kind.site';
     default:
       return null;
   }
@@ -117,7 +123,12 @@ export function kindLabelKey(kind: string | null | undefined): string | null {
 
 /** Whether a customer order supports requesting a plan change from the portal. */
 export function canChangePlan(order: PortalOrder, canOrder: boolean): boolean {
-  return canOrder && order.kind !== 'pabx' && order.planChangeOption === 'available';
+  return canOrder && order.kind !== 'pabx' && order.kind !== 'site' && order.planChangeOption === 'available';
+}
+
+/** Whether an active site order should expose the customer's website page. */
+export function canOpenWebsite(order: PortalOrder): boolean {
+  return order.kind === 'site' && order.status === 'active' && order.websiteSitesRead !== false && order.websiteSitesRead !== 0;
 }
 
 /** Whether an order should show a direct link to the portal VoIP management page. */
@@ -196,6 +207,11 @@ const OPEN_STATUSES = new Set(['awaiting_approval', 'awaiting_payment', 'paid', 
                   {{ 'services.openVoip' | transloco }}
                 </a>
               }
+              @if (canOpenWebsite(order)) {
+                <a mat-stroked-button routerLink="/website">
+                  {{ 'services.openWebsite' | transloco }}
+                </a>
+              }
               @if (canChangePlan(order, canOrder())) {
                 <button
                   mat-stroked-button
@@ -206,7 +222,7 @@ const OPEN_STATUSES = new Set(['awaiting_approval', 'awaiting_payment', 'paid', 
                   {{ 'services.changePlan' | transloco }}
                 </button>
               }
-              @if (canOrder() && order.planChangeOption === 'scheduled') {
+              @if (canOrder() && order.kind !== 'site' && order.planChangeOption === 'scheduled') {
                 <button
                   mat-stroked-button
                   type="button"
@@ -380,6 +396,7 @@ export class ServicesPageComponent implements OnInit {
   readonly kindLabelKey = kindLabelKey;
   readonly canChangePlan = canChangePlan;
   readonly canOpenVoip = canOpenVoip;
+  readonly canOpenWebsite = canOpenWebsite;
 
   async ngOnInit(): Promise<void> {
     await Promise.all([this.loadOrders(), this.loadOffers()]);
