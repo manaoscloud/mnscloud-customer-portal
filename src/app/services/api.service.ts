@@ -40,8 +40,13 @@ export class ApiService {
     return this.request<Blob>('GET', endpoint, undefined, true);
   }
 
-  async post<T>(endpoint: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-    return this.request<T>('POST', endpoint, body, false, undefined, signal);
+  async post<T>(
+    endpoint: string,
+    body?: unknown,
+    signal?: AbortSignal,
+    headers?: Record<string, string>,
+  ): Promise<T> {
+    return this.request<T>('POST', endpoint, body, false, undefined, signal, headers);
   }
 
   async postBlob(endpoint: string, body?: unknown): Promise<Blob> {
@@ -78,6 +83,7 @@ export class ApiService {
     binary = false,
     contentType?: string,
     signal?: AbortSignal,
+    headers?: Record<string, string>,
   ): Promise<T> {
     const token = localStorage.getItem('mnscloud_customer_portal_jwt');
     const response = await fetch(`${this.runtime.apiBaseUrl}/${endpoint.replace(/^\/+/, '')}`, {
@@ -86,6 +92,7 @@ export class ApiService {
         ...(body instanceof FormData || body instanceof Blob ? {} : { 'Content-Type': 'application/json' }),
         ...(contentType ? { 'Content-Type': contentType } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...headers,
       },
       body: body === undefined ? undefined : body instanceof FormData || body instanceof Blob ? body : JSON.stringify(body),
       signal,

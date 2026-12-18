@@ -61,6 +61,7 @@ import {
   type SubscriptionRequestDialogData,
 } from './subscription-request-dialogs.component';
 import { UsageChartComponent } from './usage-chart.component';
+import { IspSignupWizardComponent } from './isp-signup-wizard.component';
 import {
   SupportTicketDialogComponent,
   type SupportTicketDialogData,
@@ -105,7 +106,15 @@ type DiagnoseOutcomeView = {
 
 @Component({
   selector: 'mcp-internet-page',
-  imports: [RouterLink, FormsModule, MatButtonModule, MatIconModule, TranslocoPipe, UsageChartComponent],
+  imports: [
+    RouterLink,
+    FormsModule,
+    MatButtonModule,
+    MatIconModule,
+    TranslocoPipe,
+    UsageChartComponent,
+    IspSignupWizardComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="page">
@@ -114,11 +123,32 @@ type DiagnoseOutcomeView = {
           <h1>{{ 'internet.title' | transloco }}</h1>
           <p>{{ 'internet.description' | transloco }}</p>
         </div>
-        <button matButton="outlined" type="button" (click)="load()" [disabled]="loading()">
-          <mat-icon>refresh</mat-icon>
-          {{ 'internet.refresh' | transloco }}
-        </button>
+        <div class="header-actions" style="display: flex; gap: 8px; flex-wrap: wrap;">
+          @if (canManageRequests() && !signupOpen()) {
+            <button
+              matButton="filled"
+              type="button"
+              data-testid="open-signup-wizard-btn"
+              (click)="signupOpen.set(true)"
+            >
+              <mat-icon>add</mat-icon>
+              {{ 'internet.signup.cta' | transloco }}
+            </button>
+          }
+          <button matButton="outlined" type="button" (click)="load()" [disabled]="loading()">
+            <mat-icon>refresh</mat-icon>
+            {{ 'internet.refresh' | transloco }}
+          </button>
+        </div>
       </header>
+
+      @if (signupOpen()) {
+        <mcp-isp-signup-wizard
+          mode="portal"
+          (completed)="onSignupCompleted()"
+          (cancelled)="signupOpen.set(false)"
+        />
+      }
 
       @if (unlockSuccess()) {
         <p class="card success-banner" role="status">
@@ -191,10 +221,21 @@ type DiagnoseOutcomeView = {
         <p class="card notice" role="alert">{{ 'internet.error' | transloco }}</p>
       } @else if (loading() && subscriptions().length === 0) {
         <p role="status">{{ 'internet.loading' | transloco }}</p>
-      } @else if (subscriptions().length === 0) {
+      } @else if (subscriptions().length === 0 && !signupOpen()) {
         <div class="card empty-state">
           <mat-icon>wifi_off</mat-icon>
           <p>{{ 'internet.empty' | transloco }}</p>
+          @if (canManageRequests()) {
+            <button
+              matButton="filled"
+              type="button"
+              data-testid="empty-signup-wizard-btn"
+              (click)="signupOpen.set(true)"
+            >
+              <mat-icon>add</mat-icon>
+              {{ 'internet.signup.cta' | transloco }}
+            </button>
+          }
         </div>
       }
 
@@ -2076,6 +2117,7 @@ export class InternetPageComponent {
   readonly usageState = signal<Record<string, SubscriptionUsageState>>({});
   readonly reissuingPayment = signal<string | null>(null);
   readonly loading = signal(false);
+  readonly signupOpen = signal(false);
   readonly error = signal(false);
   readonly actionErrorKey = signal<string | null>(null);
   readonly unlocking = signal<string | null>(null);
@@ -2136,6 +2178,10 @@ export class InternetPageComponent {
   readonly invoicePageLimit = 12;
 
   constructor() {
+    void this.load();
+  }
+
+  onSignupCompleted(): void {
     void this.load();
   }
 

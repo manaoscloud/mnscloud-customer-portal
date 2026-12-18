@@ -37,4 +37,19 @@ describe('TenantBrandService', () => {
     expect(service.brand()).toBeNull();
     expect(document.title).toBe('MNSCloud Customer Portal');
   });
+
+  it('loads public branding from /public/theme/context and falls back on error', async () => {
+    get.mockResolvedValueOnce({
+      data: { brand: { name: 'Public ISP', logoUrl: null, primaryColor: '#224466' } },
+    });
+    const service = TestBed.inject(TenantBrandService);
+    await service.loadPublic();
+    expect(get).toHaveBeenCalledWith('public/theme/context?module=customer-portal');
+    expect(service.brand()?.name).toBe('Public ISP');
+    expect(document.documentElement.style.getPropertyValue('--tenant-primary-color')).toBe('#224466');
+
+    get.mockRejectedValueOnce(new Error('unavailable'));
+    await service.loadPublic();
+    expect(service.brand()).toBeNull();
+  });
 });

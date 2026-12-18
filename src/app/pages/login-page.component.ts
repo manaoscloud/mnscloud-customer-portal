@@ -100,6 +100,10 @@ import { PortalI18nService } from '../core/i18n/portal-i18n.service';
           <mat-icon>network_check</mat-icon>
           {{ 'login.connectionTest' | transloco }}
         </a>
+        <a class="login-footer" routerLink="/assinar">
+          <mat-icon>wifi</mat-icon>
+          {{ 'login.signupInternet' | transloco }}
+        </a>
       </div>
     </section>
   `,

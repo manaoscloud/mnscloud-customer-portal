@@ -3,7 +3,10 @@ import { Injectable, inject, signal } from '@angular/core';
 import { ApiService } from '../../services/api.service';
 
 export type TenantBrand = { name: string; logoUrl: string | null; primaryColor: string | null };
-type BrandResponse = { brand?: TenantBrand | null; data?: { brand?: TenantBrand | null } };
+type BrandResponse = {
+  brand?: TenantBrand | null;
+  data?: { brand?: TenantBrand | null; theme?: TenantBrand | null } | null;
+};
 const DEFAULT_DOCUMENT_TITLE = 'MNSCloud Customer Portal';
 
 /** Loads the tenant identity for every signed-in customer session and owns shell side effects. */
@@ -20,6 +23,18 @@ export class TenantBrandService {
       this.apply(response.brand ?? response.data?.brand ?? null);
     } catch {
       // Branding is optional UX. An unavailable endpoint keeps the normal shell.
+      this.clear();
+    }
+  }
+
+  /** Loads public branding from `/public/theme/context` when available (no session required). */
+  async loadPublic(): Promise<void> {
+    try {
+      const response = await this.api.get<BrandResponse>(
+        'public/theme/context?module=customer-portal',
+      );
+      this.apply(response.brand ?? response.data?.brand ?? response.data?.theme ?? null);
+    } catch {
       this.clear();
     }
   }
