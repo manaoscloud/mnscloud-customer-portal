@@ -124,7 +124,7 @@ export class WebsiteEditorPageComponent {
   }
   private showValidation(error: ApiError): void {
     this.validationMessage.set(error.message);
-    const fields: unknown[] = Array.isArray(error.fields) ? error.fields : error.fields ? [error.fields] : [];
+    const fields: unknown[] = error.path ? [error.path] : Array.isArray(error.fields) ? error.fields : error.fields ? [error.fields] : [];
     const mapped: Record<string, string> = {};
     for (const field of fields) {
       const path = typeof field === 'string' ? field : typeof field === 'object' && field !== null && 'path' in field ? String((field as { path: unknown }).path) : '';

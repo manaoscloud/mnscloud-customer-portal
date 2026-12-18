@@ -9,6 +9,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code?: string,
     readonly fields?: unknown,
+    /** Exact rejected key of a nested document (e.g. `content.locales.pt-BR.hero.title`). */
+    readonly path?: string,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -113,6 +115,7 @@ export class ApiService {
         response.status,
         payload?.code,
         payload?.fields,
+        typeof payload?.path === 'string' ? payload.path : undefined,
       );
     }
 

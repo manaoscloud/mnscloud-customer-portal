@@ -7,3 +7,8 @@ label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; } input, 
 .social-row { justify-content: stretch; } .social-row select { max-width: 140px; } .locale-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--mat-sys-outline-variant); } .locale-tabs button { border: 0; background: transparent; padding: 12px 16px; cursor: pointer; color: inherit; border-bottom: 3px solid transparent; } .locale-tabs button.active { border-bottom-color: var(--tenant-primary-color, var(--mat-sys-primary)); font-weight: 700; }
 .locale-panel section { display: grid; gap: 12px; border-top: 1px solid var(--mat-sys-outline-variant); padding-top: 16px; } .section-row, .page-row, .promotion-row { border: 1px solid var(--mat-sys-outline-variant); border-radius: 10px; padding: 12px; display: grid; gap: 8px; } .items { display: grid; gap: 8px; } .item-row { display: grid; grid-template-columns: 1fr 2fr auto; gap: 8px; } small { color: var(--mat-sys-error); } .notice { padding: 12px 16px; } .notice.error { color: var(--mat-sys-error); } .notice.success { color: var(--mat-sys-primary); }
 @media (max-width: 760px) { .editor-grid, .fields.two, .fields.three, .item-row { grid-template-columns: 1fr; } .page-header { align-items: flex-start; flex-direction: column; } .header-actions { width: 100%; justify-content: flex-end; } }
+
+.field-error {
+  color: var(--mat-sys-error);
+  font-size: 12px;
+}

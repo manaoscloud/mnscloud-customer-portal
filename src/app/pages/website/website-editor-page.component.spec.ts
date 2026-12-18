@@ -112,7 +112,8 @@ describe('WebsiteEditorPageComponent', () => {
     const page = fixture.componentInstance;
     await page.load();
     saveContent.mockRejectedValueOnce(
-      new ApiError('Title is required', 400, 'VALIDATION_FAILED', ['content.locales.pt-BR.hero.title']),
+      // Real API shape: `fields` keeps the request key, `path` names the exact content key.
+      new ApiError('Title is required', 400, 'VALIDATION_FAILED', ['content'], 'content.locales.pt-BR.hero.title'),
     );
     page.touch();
     await page.save();
@@ -121,6 +122,7 @@ describe('WebsiteEditorPageComponent', () => {
     expect(page.activeLocale()).toBe('pt-BR');
     expect(page.errorFor('content.locales.pt-BR.hero.title')).toBe('Title is required');
     expect(fixture.nativeElement.textContent).toContain('Title is required');
+    expect(fixture.nativeElement.querySelectorAll('.field-error').length).toBe(1);
     fixture.destroy();
   });
 
