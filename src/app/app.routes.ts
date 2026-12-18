@@ -151,6 +151,15 @@ export const routes: Routes = [
           import('./pages/website/website-page.component').then((m) => m.WebsitePageComponent),
       },
       {
+        path: 'website/:uuid/edit',
+        loadComponent: () =>
+          import('./pages/website/website-editor-page.component').then((m) => m.WebsiteEditorPageComponent),
+        canDeactivate: [
+          (component: import('./pages/website/website-editor-page.component').WebsiteEditorPageComponent) =>
+            component.canDeactivate(),
+        ],
+      },
+      {
         path: 'voip',
         loadComponent: () =>
           import('./pages/voip/voip-page.component').then((m) => m.VoipPageComponent),

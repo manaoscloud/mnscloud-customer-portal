@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { ApiService } from '../../services/api.service';
 import type { ApiEnvelope } from '../../models/session.model';
-import type { WebsiteLead, WebsiteSite } from './website.model';
+import type { WebsiteContent, WebsiteContentResponse, WebsiteLead, WebsiteSite } from './website.model';
 
 type Page<T> = { items: T[]; total?: number };
 
@@ -18,6 +18,19 @@ export class WebsiteService {
   get(uuid: string) {
     return this.api.get<ApiEnvelope<{ item: WebsiteSite }>>(
       `customer-portal/website/sites/${encodeURIComponent(uuid)}`,
+    );
+  }
+
+  getContent(uuid: string) {
+    return this.api.get<ApiEnvelope<{ item: WebsiteContentResponse }>>(
+      `customer-portal/website/sites/${encodeURIComponent(uuid)}/content`,
+    );
+  }
+
+  saveContent(uuid: string, revision: number, content: WebsiteContent) {
+    return this.api.put<ApiEnvelope<{ item: WebsiteSite }>>(
+      `customer-portal/website/sites/${encodeURIComponent(uuid)}/content`,
+      { revision, content: withoutIntegrations(content) },
     );
   }
 
@@ -40,4 +53,10 @@ export class WebsiteService {
       `customer-portal/website/sites/${encodeURIComponent(uuid)}/leads?limit=${limit}&offset=${offset}`,
     );
   }
+}
+
+function withoutIntegrations(content: WebsiteContent): WebsiteContent {
+  const copy = JSON.parse(JSON.stringify(content)) as WebsiteContent & { integrations?: unknown };
+  delete copy.integrations;
+  return copy;
 }

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { TranslocoTestingModule } from '@jsverse/transloco';
 import en from '../../../../public/i18n/en-US.json';
+import { ActivatedRoute } from '@angular/router';
 import { ApiError } from '../../services/api.service';
 import { PageEvent } from '@angular/material/paginator';
 import { WebsitePageComponent } from './website-page.component';
@@ -36,7 +37,10 @@ describe('WebsitePageComponent', () => {
       imports: [WebsitePageComponent, TranslocoTestingModule.forRoot({
         langs: { 'en-US': en }, translocoConfig: { availableLangs: ['en-US'], defaultLang: 'en-US' }, preloadLangs: true,
       })],
-      providers: [{ provide: WebsiteService, useValue: { list, get, publish, unpublish, leads } }],
+      providers: [
+        { provide: WebsiteService, useValue: { list, get, publish, unpublish, leads } },
+        { provide: ActivatedRoute, useValue: { snapshot: { params: {} } } },
+      ],
     });
   });
 
@@ -48,6 +52,27 @@ describe('WebsitePageComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Loja exemplo');
     expect(fixture.nativeElement.textContent).toContain('Publish');
     expect(fixture.nativeElement.textContent).not.toContain('Load leads');
+  });
+
+  it('hides the content editor action without edit capability', async () => {
+    const fixture = TestBed.createComponent(WebsitePageComponent);
+    await fixture.componentInstance.select(SITE);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).not.toContain('Edit content');
+    fixture.destroy();
+  });
+
+  it('shows the content editor action with edit capability', async () => {
+    const fixture = TestBed.createComponent(WebsitePageComponent);
+    const editableSite = { ...SITE, canEdit: true };
+    get.mockResolvedValueOnce({ data: { item: editableSite } });
+    await fixture.componentInstance.select(editableSite);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Edit content');
+    expect(fixture.nativeElement.querySelector('a[href="/website/site-1/edit"]')).not.toBeNull();
+    fixture.destroy();
   });
 
   it('publishes with the current revision after confirmation', async () => {

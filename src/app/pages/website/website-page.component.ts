@@ -4,13 +4,14 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
+import { RouterLink } from '@angular/router';
 import { ApiError } from '../../services/api.service';
 import { WebsiteService } from './website.service';
 import type { WebsiteLead, WebsiteSite } from './website.model';
 
 @Component({
   selector: 'mcp-website-page',
-  imports: [DatePipe, MatButtonModule, MatIconModule, MatPaginatorModule, TranslocoPipe],
+  imports: [DatePipe, MatButtonModule, MatIconModule, MatPaginatorModule, TranslocoPipe, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="page">
@@ -65,6 +66,11 @@ import type { WebsiteLead, WebsiteSite } from './website.model';
                 } @else {
                   <button matButton="outlined" type="button" (click)="unpublish(site)" [disabled]="actionLoading()"><mat-icon>unpublished</mat-icon>{{ 'website.unpublish' | transloco }}</button>
                 }
+              </div>
+            }
+            @if (site.canEdit) {
+              <div class="actions">
+                <a matButton="outlined" [routerLink]="['/website', site.uuid, 'edit']"><mat-icon>edit</mat-icon>{{ 'website.editContent' | transloco }}</a>
               </div>
             }
             @if (site.canReadLeads) {
