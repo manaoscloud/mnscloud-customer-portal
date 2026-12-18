@@ -8,6 +8,7 @@ import { MatInputModule } from '@angular/material/input';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { ApiService } from '../../services/api.service';
 import type { ApiEnvelope } from '../../models/session.model';
+import { ticketStatusKey } from '../support/support.model';
 
 type PublishedConversation = {
   CnvUUID: string;
@@ -22,6 +23,10 @@ type PublishedConversation = {
   LastMessageAt?: string | null;
   CnvDateCreated?: string;
   CnvDateUpdated?: string;
+  SupportTicketStkUUID?: string | null;
+  SupportTicketProtocol?: string | null;
+  SupportTicketStatus?: string | null;
+  SupportTicketTypeCode?: string | null;
 };
 
 type ConversationMessage = {
@@ -126,6 +131,16 @@ type MessageList = {
                   <span class="channel-badge">{{ conv.ChannelName }}</span>
                   @if (conv.CvaName || conv.AccountName) { <span>· {{ conv.CvaName || conv.AccountName }}</span> }
                   <span>· {{ conv.CnvState }}</span>
+                  @if (conv.SupportTicketProtocol) {
+                    <span class="ticket-reference">
+                      · {{ 'conversations.ticketProtocol' | transloco }}: {{ conv.SupportTicketProtocol }}
+                    </span>
+                  }
+                  @if (conv.SupportTicketStatus) {
+                    <span class="ticket-reference">
+                      · {{ 'conversations.ticketStatus' | transloco }}: {{ ticketStatusKey(conv.SupportTicketStatus) | transloco }}
+                    </span>
+                  }
                 </p>
                 @if (conv.LastMessage) {
                   <p class="last-msg">{{ conv.LastMessage }}</p>
@@ -156,7 +171,20 @@ type MessageList = {
           </button>
           <div class="thread-title">
             <h2>{{ activeConversation()?.CnvSubject || activeConversation()?.ChannelName }}</h2>
-            <small>{{ activeConversation()?.ChannelName }} · {{ activeConversation()?.CnvState }}</small>
+            <small>
+              {{ activeConversation()?.ChannelName }} · {{ activeConversation()?.CnvState }}
+              @if (activeConversation()?.SupportTicketProtocol) {
+                <span class="ticket-reference">
+                  · {{ 'conversations.ticketProtocol' | transloco }}: {{ activeConversation()?.SupportTicketProtocol }}
+                </span>
+              }
+              @if (activeConversation()?.SupportTicketStatus) {
+                <span class="ticket-reference">
+                  · {{ 'conversations.ticketStatus' | transloco }}:
+                  {{ ticketStatusKey(activeConversation()?.SupportTicketStatus) | transloco }}
+                </span>
+              }
+            </small>
           </div>
         </div>
 
@@ -213,6 +241,7 @@ type MessageList = {
     .conv-info h2 { font-size: 1.1rem; margin: 0 0 4px 0; }
     .meta { font-size: 0.85rem; color: var(--mat-sys-outline, #777); margin: 0 0 8px 0; }
     .channel-badge { font-weight: 600; }
+    .ticket-reference { font-weight: 500; }
     .last-msg { font-size: 0.95rem; margin: 0; color: var(--mat-sys-on-surface-variant, #555); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 500px; }
     .pagination { justify-content: flex-end; margin-top: 16px; }
 
@@ -232,6 +261,7 @@ type MessageList = {
   `],
 })
 export class ConversationsPageComponent {
+  readonly ticketStatusKey = ticketStatusKey;
   private readonly api = inject(ApiService);
   readonly conversations = signal<PublishedConversation[]>([]);
   readonly loading = signal(false);

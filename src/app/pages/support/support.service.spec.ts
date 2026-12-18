@@ -191,6 +191,42 @@ describe('SupportService', () => {
     expect(closed.canReply).toBe(false);
   });
 
+  it('loads customer-visible conversation history with the cursor', async () => {
+    apiGet.mockResolvedValueOnce({
+      data: {
+        items: [
+          {
+            ConversationUUID: 'c-1',
+            MessageUUID: 'm-1',
+            Direction: 'inbound',
+            AuthorKind: 'customer',
+            AuthorName: 'Cliente',
+            Body: 'Olá',
+            Media: null,
+            MediaPending: 0,
+            AttachmentReference: null,
+            PendingAttachmentReference: null,
+            CreatedAt: '2026-12-18T12:00:00Z',
+          },
+        ],
+        nextBefore: '2026-12-18T12:00:00Z',
+        limit: 1,
+      },
+    });
+
+    const page = await service.listTicketConversationMessages(
+      't-1',
+      1,
+      '2026-12-18T13:00:00Z',
+    );
+
+    expect(apiGet).toHaveBeenCalledWith(
+      'customer-portal/support/tickets/t-1/conversation-messages?limit=1&before=2026-12-18T13%3A00%3A00Z',
+    );
+    expect(page.items[0].body).toBe('Olá');
+    expect(page.nextBefore).toBe('2026-12-18T12:00:00Z');
+  });
+
   it('returns empty subscriptions when ISP module is unavailable', async () => {
     apiGet.mockRejectedValueOnce(new ApiError('Forbidden', 403));
     const subs = await service.listInternetSubscriptions();

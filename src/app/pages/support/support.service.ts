@@ -5,12 +5,14 @@ import type { CustomerPortalIspSubscription } from '../internet/internet.model';
 import {
   type CreateSupportTicketPayload,
   type SupportTicketDetail,
+  type SupportTicketConversationMessagePage,
   type SupportTicketFilterStatus,
   type SupportTicketListPage,
   type SupportTicketType,
   normalizeTicketDetail,
   normalizeTicketSummary,
   normalizeTicketType,
+  normalizeTicketConversationMessage,
 } from './support.model';
 
 @Injectable({ providedIn: 'root' })
@@ -70,6 +72,29 @@ export class SupportService {
       `customer-portal/support/tickets/${encodeURIComponent(uuid)}`,
     );
     return normalizeTicketDetail(response.data ?? {});
+  }
+
+  async listTicketConversationMessages(
+    uuid: string,
+    limit = 50,
+    before?: string | null,
+  ): Promise<SupportTicketConversationMessagePage> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (before) params.set('before', before);
+    const response = await this.api.get<
+      ApiEnvelope<{
+        items?: Record<string, unknown>[];
+        nextBefore?: string | null;
+        limit?: number;
+      }>
+    >(`customer-portal/support/tickets/${encodeURIComponent(uuid)}/conversation-messages?${params}`);
+    const data = response.data ?? {};
+    const items = Array.isArray(data.items) ? data.items.map(normalizeTicketConversationMessage) : [];
+    return {
+      items,
+      nextBefore: typeof data.nextBefore === 'string' ? data.nextBefore : null,
+      limit: Number(data.limit ?? limit),
+    };
   }
 
   async replyTicket(uuid: string, message: string): Promise<SupportTicketDetail> {
