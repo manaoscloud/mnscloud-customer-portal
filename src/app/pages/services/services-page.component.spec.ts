@@ -6,6 +6,7 @@ import en from '../../../../public/i18n/en-US.json';
 import { ApiService } from '../../services/api.service';
 import {
   canChangePlan,
+  canOpenWebsite,
   canOpenVoip,
   kindIcon,
   kindLabelKey,
@@ -90,85 +91,86 @@ describe('service kind helpers', () => {
   it('maps each kind to its icon and translation key', () => {
     expect(kindIcon('vps')).toBe('dns');
     expect(kindIcon('pabx')).toBe('phone_in_talk');
+    expect(kindIcon('site')).toBe('web');
     expect(kindIcon('webhost')).toBe('language');
     expect(kindIcon(null)).toBe('language');
 
     expect(kindLabelKey('vps')).toBe('services.kind.vps');
     expect(kindLabelKey('webhost')).toBe('services.kind.webhost');
     expect(kindLabelKey('pabx')).toBe('services.kind.pabx');
+    expect(kindLabelKey('site')).toBe('services.kind.site');
     expect(kindLabelKey('other')).toBeNull();
   });
 
-  it('disallows plan change for pabx orders and opens VoIP only for active pabx orders', () => {
+  it('disallows plan change for pabx and site orders and opens VoIP only for active pabx orders', () => {
     expect(canChangePlan(order({ kind: 'vps', planChangeOption: 'available' }), true)).toBe(true);
     expect(canChangePlan(order({ kind: 'pabx', planChangeOption: 'available' }), true)).toBe(false);
+    expect(canChangePlan(order({ kind: 'site', planChangeOption: 'available' }), true)).toBe(false);
+    expect(canChangePlan(order({ kind: 'site', planChangeOption: 'scheduled' }), true)).toBe(false);
     expect(canChangePlan(order({ kind: 'vps', planChangeOption: 'available' }), false)).toBe(false);
 
     expect(canOpenVoip(order({ kind: 'pabx', status: 'active' }))).toBe(true);
     expect(canOpenVoip(order({ kind: 'pabx', status: 'provisioning' }))).toBe(false);
     expect(canOpenVoip(order({ kind: 'vps', status: 'active' }))).toBe(false);
+
+    expect(canOpenWebsite(order({ kind: 'site', status: 'active', websiteSitesRead: true }))).toBe(true);
+    expect(canOpenWebsite(order({ kind: 'site', status: 'active', websiteSitesRead: false }))).toBe(false);
+    expect(canOpenWebsite(order({ kind: 'site', status: 'provisioning', websiteSitesRead: true }))).toBe(false);
+  });
+});
+
+/** Renders the services page with the given portal orders and offers. */
+async function renderServices(orders: PortalOrder[], offers: PortalOffer[] = []): Promise<HTMLElement> {
+  const apiGet = vi.fn((path: string) => {
+    if (path === 'customer-portal/orders') return Promise.resolve({ data: { items: orders } });
+    if (path === 'customer-portal/offers') return Promise.resolve({ data: { canOrder: true, items: offers } });
+    return Promise.reject(new Error(`unexpected GET ${path}`));
+  });
+  TestBed.configureTestingModule({
+    imports: [
+      ServicesPageComponent,
+      TranslocoTestingModule.forRoot({
+        langs: { 'en-US': en },
+        translocoConfig: { availableLangs: ['en-US'], defaultLang: 'en-US' },
+        preloadLangs: true,
+      }),
+    ],
+    providers: [provideRouter([]), { provide: ApiService, useValue: { get: apiGet } }],
+  });
+  const fixture = TestBed.createComponent(ServicesPageComponent);
+  await fixture.componentInstance.ngOnInit();
+  fixture.detectChanges();
+  return fixture.nativeElement as HTMLElement;
+}
+
+describe('ServicesPageComponent site rendering', () => {
+  it('shows the site label and website link only for an active permitted site order', async () => {
+    const el = await renderServices([
+      order({ orderUUID: 'site-active', kind: 'site', offerName: 'Site Pro', websiteSitesRead: true }),
+      order({ orderUUID: 'site-hidden', kind: 'site', offerName: 'Site Hidden', websiteSitesRead: false }),
+    ]);
+    expect(el.textContent).toContain('Website');
+    expect(el.querySelector('a[href="/website"]')).not.toBeNull();
+    expect(el.textContent).not.toContain('Change plan');
   });
 });
 
 describe('ServicesPageComponent PABX rendering', () => {
   it('shows PABX label, icon, extensions included, VoIP link on active orders, and no plan change', async () => {
-    const apiGet = vi.fn((path: string) => {
-      if (path === 'customer-portal/orders') {
-        return Promise.resolve({
-          data: {
-            items: [
-              order({
-                orderUUID: 'ord-pabx-active',
-                id: '2001',
-                offerName: 'PABX Pro',
-                kind: 'pabx',
-                status: 'active',
-                planChangeOption: 'available',
-              }),
-              order({
-                orderUUID: 'ord-pabx-prov',
-                id: '2002',
-                offerName: 'PABX Pending',
-                kind: 'pabx',
-                status: 'provisioning',
-              }),
-            ],
-          },
-        });
-      }
-      if (path === 'customer-portal/offers') {
-        return Promise.resolve({
-          data: {
-            canOrder: true,
-            items: [
-              offer(
-                { 'en-US': { name: 'PABX Pro' } },
-                { slug: 'pabx-pro', kind: 'pabx', extensionsLimit: 15 },
-              ),
-            ],
-          },
-        });
-      }
-      return Promise.reject(new Error(`unexpected GET ${path}`));
-    });
-
-    TestBed.configureTestingModule({
-      imports: [
-        ServicesPageComponent,
-        TranslocoTestingModule.forRoot({
-          langs: { 'en-US': en },
-          translocoConfig: { availableLangs: ['en-US'], defaultLang: 'en-US' },
-          preloadLangs: true,
+    const el = await renderServices(
+      [
+        order({
+          orderUUID: 'ord-pabx-active',
+          id: '2001',
+          offerName: 'PABX Pro',
+          kind: 'pabx',
+          status: 'active',
+          planChangeOption: 'available',
         }),
+        order({ orderUUID: 'ord-pabx-prov', id: '2002', offerName: 'PABX Pending', kind: 'pabx', status: 'provisioning' }),
       ],
-      providers: [provideRouter([]), { provide: ApiService, useValue: { get: apiGet } }],
-    });
-
-    const fixture = TestBed.createComponent(ServicesPageComponent);
-    await fixture.componentInstance.ngOnInit();
-    fixture.detectChanges();
-
-    const el = fixture.nativeElement as HTMLElement;
+      [offer({ 'en-US': { name: 'PABX Pro' } }, { slug: 'pabx-pro', kind: 'pabx', extensionsLimit: 15 })],
+    );
     const text = el.textContent ?? '';
     expect(text).toContain('PABX');
     expect(text).toContain('15 extensions included');
