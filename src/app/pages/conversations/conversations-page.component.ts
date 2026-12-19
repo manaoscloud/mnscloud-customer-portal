@@ -5,7 +5,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
-import { TranslocoPipe } from '@jsverse/transloco';
+import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { ApiService } from '../../services/api.service';
 import type { ApiEnvelope } from '../../models/session.model';
 import { ticketStatusKey } from '../support/support.model';
@@ -27,6 +27,11 @@ type PublishedConversation = {
   SupportTicketProtocol?: string | null;
   SupportTicketStatus?: string | null;
   SupportTicketTypeCode?: string | null;
+  CnvClosedBy?: 'agent' | 'customer' | 'inactivity' | 'system' | null;
+  CloseReasonCode?: string | null;
+  CloseReasonName?: string | null;
+  CnvCloseNote?: string | null;
+  CnvReopenCount?: number;
 };
 
 type ConversationMessage = {
@@ -141,6 +146,9 @@ type MessageList = {
                       · {{ 'conversations.ticketStatus' | transloco }}: {{ ticketStatusKey(conv.SupportTicketStatus) | transloco }}
                     </span>
                   }
+                  @if (conv.CnvState === 'resolved' && conv.CloseReasonName) {
+                    <span class="ticket-reference">· {{ 'conversations.closedReason' | transloco }}: {{ conv.CloseReasonName }}</span>
+                  }
                 </p>
                 @if (conv.LastMessage) {
                   <p class="last-msg">{{ conv.LastMessage }}</p>
@@ -185,8 +193,29 @@ type MessageList = {
                 </span>
               }
             </small>
+            @if (activeConversation()?.CnvState === 'resolved') {
+              <div class="closed-meta">
+                <span>{{ 'conversations.closedBy' | transloco }}: {{ closeAuthorKey(activeConversation()?.CnvClosedBy) | transloco }}</span>
+                @if (activeConversation()?.CloseReasonName) {
+                  <span>· {{ 'conversations.closedReason' | transloco }}: {{ activeConversation()?.CloseReasonName }}</span>
+                }
+                @if (activeConversation()?.CnvReopenCount) {
+                  <span>· {{ 'conversations.reopenCount' | transloco }}: {{ activeConversation()?.CnvReopenCount }}</span>
+                }
+              </div>
+            }
           </div>
+          @if (activeConversation()?.CnvState !== 'resolved') {
+            <button matButton="outlined" type="button" (click)="closeConversation()" [disabled]="closing()">
+              <mat-icon>check_circle</mat-icon>
+              {{ (closing() ? 'conversations.closing' : 'conversations.closeAction') | transloco }}
+            </button>
+          }
         </div>
+
+        @if (closeError()) {
+          <p class="error-msg" role="alert">{{ 'conversations.closeError' | transloco }}</p>
+        }
 
         @if (messagesLoading()) {
           <p role="status">{{ 'conversations.loading' | transloco }}</p>
@@ -248,6 +277,7 @@ type MessageList = {
     .thread-header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
     .thread-title h2 { margin: 0; font-size: 1.2rem; }
     .thread-title small { color: var(--mat-sys-outline, #777); }
+    .closed-meta { color: var(--mat-sys-outline, #777); font-size: 0.85rem; margin-top: 6px; }
     .messages-container { display: flex; flex-direction: column; gap: 12px; padding: 20px; min-height: 300px; max-height: 500px; overflow-y: auto; }
     .empty-messages { text-align: center; color: var(--mat-sys-outline, #777); margin: auto; }
     .message-bubble { max-width: 75%; padding: 10px 14px; border-radius: 12px; display: flex; flex-direction: column; gap: 4px; }
@@ -263,6 +293,7 @@ type MessageList = {
 export class ConversationsPageComponent {
   readonly ticketStatusKey = ticketStatusKey;
   private readonly api = inject(ApiService);
+  private readonly i18n = inject(TranslocoService);
   readonly conversations = signal<PublishedConversation[]>([]);
   readonly loading = signal(false);
   readonly error = signal(false);
@@ -274,6 +305,8 @@ export class ConversationsPageComponent {
   readonly messages = signal<ConversationMessage[]>([]);
   readonly messagesLoading = signal(false);
   readonly sending = signal(false);
+  readonly closing = signal(false);
+  readonly closeError = signal(false);
   replyText = '';
 
   readonly showNewModal = signal(false);
@@ -297,6 +330,10 @@ export class ConversationsPageComponent {
 
   msgSentAt(msg: ConversationMessage): string {
     return msg.CnmSentAt ?? msg.CvmDateCreated ?? '';
+  }
+
+  closeAuthorKey(author: PublishedConversation['CnvClosedBy']): string {
+    return `conversations.closedBy.${author || 'unknown'}`;
   }
 
   private normalizeMessages(items: ConversationMessage[] | undefined): ConversationMessage[] {
@@ -389,6 +426,32 @@ export class ConversationsPageComponent {
     this.messages.set([]);
     this.replyText = '';
     void this.load(this.offset());
+  }
+
+  async closeConversation() {
+    const conv = this.activeConversation();
+    if (!conv || conv.CnvState === 'resolved' || this.closing()) return;
+    if (!window.confirm(this.closeConfirmationText())) return;
+
+    this.closing.set(true);
+    this.closeError.set(false);
+    try {
+      const response = await this.api.post<ApiEnvelope<PublishedConversation>>(
+        `customer-portal/conversations/${encodeURIComponent(conv.CnvUUID)}/close`,
+        {},
+      );
+      const closed = response.data ?? { ...conv, CnvState: 'resolved', CnvClosedBy: 'customer' };
+      this.activeConversation.set({ ...conv, ...closed, CnvState: 'resolved' });
+      this.conversations.update(items => items.map(item => item.CnvUUID === conv.CnvUUID ? { ...item, ...closed } : item));
+    } catch {
+      this.closeError.set(true);
+    } finally {
+      this.closing.set(false);
+    }
+  }
+
+  private closeConfirmationText(): string {
+    return this.i18n.translate('conversations.closeConfirm');
   }
 
   async sendMessage() {
