@@ -62,6 +62,14 @@ type MessageList = {
   limit: number;
 };
 
+type ConversationCloseResult = {
+  item: PublishedConversation;
+  closeMessageUUID?: string | null;
+  closeMessageDelivery?: string | null;
+  finalMessageReason?: string | null;
+  alreadyClosed?: boolean;
+};
+
 @Component({
   selector: 'mcp-conversations-page',
   imports: [DatePipe, FormsModule, MatButtonModule, MatIconModule, MatFormFieldModule, MatInputModule, TranslocoPipe],
@@ -436,11 +444,11 @@ export class ConversationsPageComponent {
     this.closing.set(true);
     this.closeError.set(false);
     try {
-      const response = await this.api.post<ApiEnvelope<PublishedConversation>>(
+      const response = await this.api.post<ApiEnvelope<ConversationCloseResult>>(
         `customer-portal/conversations/${encodeURIComponent(conv.CnvUUID)}/close`,
         {},
       );
-      const closed = response.data ?? { ...conv, CnvState: 'resolved', CnvClosedBy: 'customer' };
+      const closed = response.data?.item ?? { ...conv, CnvState: 'resolved', CnvClosedBy: 'customer' };
       this.activeConversation.set({ ...conv, ...closed, CnvState: 'resolved' });
       this.conversations.update(items => items.map(item => item.CnvUUID === conv.CnvUUID ? { ...item, ...closed } : item));
     } catch {
