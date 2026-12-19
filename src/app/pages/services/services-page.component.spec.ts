@@ -119,40 +119,36 @@ describe('service kind helpers', () => {
   });
 });
 
+/** Renders the services page with the given portal orders and offers. */
+async function renderServices(orders: PortalOrder[], offers: PortalOffer[] = []): Promise<HTMLElement> {
+  const apiGet = vi.fn((path: string) => {
+    if (path === 'customer-portal/orders') return Promise.resolve({ data: { items: orders } });
+    if (path === 'customer-portal/offers') return Promise.resolve({ data: { canOrder: true, items: offers } });
+    return Promise.reject(new Error(`unexpected GET ${path}`));
+  });
+  TestBed.configureTestingModule({
+    imports: [
+      ServicesPageComponent,
+      TranslocoTestingModule.forRoot({
+        langs: { 'en-US': en },
+        translocoConfig: { availableLangs: ['en-US'], defaultLang: 'en-US' },
+        preloadLangs: true,
+      }),
+    ],
+    providers: [provideRouter([]), { provide: ApiService, useValue: { get: apiGet } }],
+  });
+  const fixture = TestBed.createComponent(ServicesPageComponent);
+  await fixture.componentInstance.ngOnInit();
+  fixture.detectChanges();
+  return fixture.nativeElement as HTMLElement;
+}
+
 describe('ServicesPageComponent site rendering', () => {
   it('shows the site label and website link only for an active permitted site order', async () => {
-    const apiGet = vi.fn((path: string) => {
-      if (path === 'customer-portal/orders') {
-        return Promise.resolve({
-          data: {
-            items: [
-              order({ orderUUID: 'site-active', kind: 'site', offerName: 'Site Pro', websiteSitesRead: true }),
-              order({ orderUUID: 'site-hidden', kind: 'site', offerName: 'Site Hidden', websiteSitesRead: false }),
-            ],
-          },
-        });
-      }
-      if (path === 'customer-portal/offers') return Promise.resolve({ data: { canOrder: true, items: [] } });
-      return Promise.reject(new Error(`unexpected GET ${path}`));
-    });
-
-    TestBed.configureTestingModule({
-      imports: [
-        ServicesPageComponent,
-        TranslocoTestingModule.forRoot({
-          langs: { 'en-US': en },
-          translocoConfig: { availableLangs: ['en-US'], defaultLang: 'en-US' },
-          preloadLangs: true,
-        }),
-      ],
-      providers: [provideRouter([]), { provide: ApiService, useValue: { get: apiGet } }],
-    });
-
-    const fixture = TestBed.createComponent(ServicesPageComponent);
-    await fixture.componentInstance.ngOnInit();
-    fixture.detectChanges();
-
-    const el = fixture.nativeElement as HTMLElement;
+    const el = await renderServices([
+      order({ orderUUID: 'site-active', kind: 'site', offerName: 'Site Pro', websiteSitesRead: true }),
+      order({ orderUUID: 'site-hidden', kind: 'site', offerName: 'Site Hidden', websiteSitesRead: false }),
+    ]);
     expect(el.textContent).toContain('Website');
     expect(el.querySelector('a[href="/website"]')).not.toBeNull();
     expect(el.textContent).not.toContain('Change plan');
@@ -161,63 +157,20 @@ describe('ServicesPageComponent site rendering', () => {
 
 describe('ServicesPageComponent PABX rendering', () => {
   it('shows PABX label, icon, extensions included, VoIP link on active orders, and no plan change', async () => {
-    const apiGet = vi.fn((path: string) => {
-      if (path === 'customer-portal/orders') {
-        return Promise.resolve({
-          data: {
-            items: [
-              order({
-                orderUUID: 'ord-pabx-active',
-                id: '2001',
-                offerName: 'PABX Pro',
-                kind: 'pabx',
-                status: 'active',
-                planChangeOption: 'available',
-              }),
-              order({
-                orderUUID: 'ord-pabx-prov',
-                id: '2002',
-                offerName: 'PABX Pending',
-                kind: 'pabx',
-                status: 'provisioning',
-              }),
-            ],
-          },
-        });
-      }
-      if (path === 'customer-portal/offers') {
-        return Promise.resolve({
-          data: {
-            canOrder: true,
-            items: [
-              offer(
-                { 'en-US': { name: 'PABX Pro' } },
-                { slug: 'pabx-pro', kind: 'pabx', extensionsLimit: 15 },
-              ),
-            ],
-          },
-        });
-      }
-      return Promise.reject(new Error(`unexpected GET ${path}`));
-    });
-
-    TestBed.configureTestingModule({
-      imports: [
-        ServicesPageComponent,
-        TranslocoTestingModule.forRoot({
-          langs: { 'en-US': en },
-          translocoConfig: { availableLangs: ['en-US'], defaultLang: 'en-US' },
-          preloadLangs: true,
+    const el = await renderServices(
+      [
+        order({
+          orderUUID: 'ord-pabx-active',
+          id: '2001',
+          offerName: 'PABX Pro',
+          kind: 'pabx',
+          status: 'active',
+          planChangeOption: 'available',
         }),
+        order({ orderUUID: 'ord-pabx-prov', id: '2002', offerName: 'PABX Pending', kind: 'pabx', status: 'provisioning' }),
       ],
-      providers: [provideRouter([]), { provide: ApiService, useValue: { get: apiGet } }],
-    });
-
-    const fixture = TestBed.createComponent(ServicesPageComponent);
-    await fixture.componentInstance.ngOnInit();
-    fixture.detectChanges();
-
-    const el = fixture.nativeElement as HTMLElement;
+      [offer({ 'en-US': { name: 'PABX Pro' } }, { slug: 'pabx-pro', kind: 'pabx', extensionsLimit: 15 })],
+    );
     const text = el.textContent ?? '';
     expect(text).toContain('PABX');
     expect(text).toContain('15 extensions included');
