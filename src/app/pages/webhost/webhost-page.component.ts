@@ -385,7 +385,7 @@ type DnsResponse = {
                             </div>
                           </div>
                           <div class="form-actions">
-                            <button mat-flat-button color="primary" [disabled]="actionLoading() || !dbUsername() || dbUserPassword().trim().length < 8" (click)="createDatabaseUser(current)">
+                            <button mat-flat-button color="primary" [disabled]="actionLoading() || !dbUsername() || dbUserPassword().trim().length < 12" (click)="createDatabaseUser(current)">
                               {{ 'webhost.databases.createUserSubmit' | transloco }}
                             </button>
                             <button mat-button (click)="toggleCreateUser()">{{ 'webhost.emails.cancel' | transloco }}</button>
@@ -1030,7 +1030,7 @@ export class WebhostPageComponent {
   async createDatabaseUser(host: WebhostHost): Promise<void> {
     const username = this.dbUsername().trim();
     const password = this.dbUserPassword().trim();
-    if (!username || password.length < 8) return;
+    if (!username || password.length < 12) return;
 
     this.actionLoading.set(true);
     this.actionStatus.set(null);
