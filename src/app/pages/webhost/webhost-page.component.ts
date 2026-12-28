@@ -234,7 +234,7 @@ type DnsResponse = {
                           </div>
                         </div>
                         <div class="form-actions">
-                          <button mat-flat-button color="primary" [disabled]="actionLoading() || !emailLocalPart()" (click)="createEmail(current)">
+                          <button mat-flat-button color="primary" [disabled]="actionLoading() || !emailLocalPart() || emailPassword().trim().length < 8" (click)="createEmail(current)">
                             {{ 'webhost.emails.createSubmit' | transloco }}
                           </button>
                           <button mat-button (click)="toggleCreateEmail()">{{ 'webhost.emails.cancel' | transloco }}</button>
@@ -299,7 +299,7 @@ type DnsResponse = {
                                 </div>
                               </div>
                               <div class="form-actions">
-                                <button mat-flat-button color="primary" [disabled]="actionLoading() || !resetPasswordValue()" (click)="saveEmailPassword(current, mail.HweUUID)">
+                                <button mat-flat-button color="primary" [disabled]="actionLoading() || resetPasswordValue().trim().length < 8" (click)="saveEmailPassword(current, mail.HweUUID)">
                                   {{ 'webhost.emails.savePassword' | transloco }}
                                 </button>
                                 <button mat-button (click)="cancelResetPassword()">{{ 'webhost.emails.cancel' | transloco }}</button>
@@ -385,7 +385,7 @@ type DnsResponse = {
                             </div>
                           </div>
                           <div class="form-actions">
-                            <button mat-flat-button color="primary" [disabled]="actionLoading() || !dbUsername()" (click)="createDatabaseUser(current)">
+                            <button mat-flat-button color="primary" [disabled]="actionLoading() || !dbUsername() || dbUserPassword().trim().length < 12" (click)="createDatabaseUser(current)">
                               {{ 'webhost.databases.createUserSubmit' | transloco }}
                             </button>
                             <button mat-button (click)="toggleCreateUser()">{{ 'webhost.emails.cancel' | transloco }}</button>
@@ -868,7 +868,8 @@ export class WebhostPageComponent {
 
   async createEmail(host: WebhostHost): Promise<void> {
     const localPart = this.emailLocalPart().trim();
-    if (!localPart) return;
+    const password = this.emailPassword().trim();
+    if (!localPart || password.length < 8) return;
 
     this.actionLoading.set(true);
     this.actionStatus.set(null);
@@ -878,7 +879,7 @@ export class WebhostPageComponent {
         {
           localPart,
           quotaMb: this.emailQuotaMb() ?? undefined,
-          password: this.emailPassword().trim() || undefined,
+          password,
         },
       );
       this.actionStatus.set('success');
@@ -935,7 +936,7 @@ export class WebhostPageComponent {
 
   async saveEmailPassword(host: WebhostHost, emailUUID: string): Promise<void> {
     const pwd = this.resetPasswordValue().trim();
-    if (!pwd) return;
+    if (pwd.length < 8) return;
 
     this.actionLoading.set(true);
     this.actionStatus.set(null);
@@ -947,6 +948,8 @@ export class WebhostPageComponent {
       this.actionStatus.set('success');
       this.actionMessage.set('Senha de e-mail redefinida com sucesso.');
       this.resettingPasswordEmailUUID.set(null);
+      // A mailbox not yet on the server is provisioned with this password: show its new state.
+      await this.loadHostDetails(host);
     } catch (err) {
       this.actionStatus.set('error');
       this.actionMessage.set(err instanceof Error ? err.message : 'Falha ao redefinir senha.');
@@ -1026,7 +1029,8 @@ export class WebhostPageComponent {
 
   async createDatabaseUser(host: WebhostHost): Promise<void> {
     const username = this.dbUsername().trim();
-    if (!username) return;
+    const password = this.dbUserPassword().trim();
+    if (!username || password.length < 12) return;
 
     this.actionLoading.set(true);
     this.actionStatus.set(null);
@@ -1035,7 +1039,7 @@ export class WebhostPageComponent {
         `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/databases/users`,
         {
           username,
-          password: this.dbUserPassword().trim() || undefined,
+          password,
         },
       );
       this.actionStatus.set('success');

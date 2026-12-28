@@ -163,6 +163,20 @@ describe('WebhostPageComponent', () => {
     expect(comp.actionStatus()).toBe('success');
   });
 
+  it('does not create a mailbox without a password the server can use', async () => {
+    const fixture = TestBed.createComponent(WebhostPageComponent);
+    fixture.detectChanges();
+    const comp = fixture.componentInstance;
+    await comp.loadHosts();
+    apiPost.mockClear();
+
+    comp.emailLocalPart.set('sales');
+    comp.emailPassword.set('short');
+    await comp.createEmail(mockHost);
+
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
   it('updates email quota via API put', async () => {
     const fixture = TestBed.createComponent(WebhostPageComponent);
     fixture.detectChanges();
