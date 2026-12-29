@@ -75,7 +75,7 @@ type PageState = 'loading' | 'ready' | 'invalid' | 'success';
               <input matInput type="password" formControlName="confirmation" autocomplete="new-password" />
               @if (form.controls.confirmation.hasError('required')) {
                 <mat-error>{{ 'webhost.setPassword.confirmRequired' | transloco }}</mat-error>
-              } @else if (passwordMismatch()) {
+              } @else if (form.controls.confirmation.hasError('mismatch')) {
                 <mat-error>{{ 'webhost.setPassword.mismatch' | transloco }}</mat-error>
               }
             </mat-form-field>
@@ -147,7 +147,13 @@ export class SetPasswordPageComponent implements OnInit, OnDestroy {
     this.form.markAllAsTouched();
     const password = this.form.controls.password.value ?? '';
     const confirmation = this.form.controls.confirmation.value ?? '';
-    this.passwordMismatch.set(password !== confirmation);
+    const confirmationControl = this.form.controls.confirmation;
+    const mismatch = password !== confirmation;
+    this.passwordMismatch.set(mismatch);
+    const errors = { ...(confirmationControl.errors ?? {}) };
+    if (mismatch) errors['mismatch'] = true;
+    else delete errors['mismatch'];
+    confirmationControl.setErrors(Object.keys(errors).length > 0 ? errors : null);
     if (this.form.invalid || password !== confirmation) return;
 
     this.submitting.set(true);

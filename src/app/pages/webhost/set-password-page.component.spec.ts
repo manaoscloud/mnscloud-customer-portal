@@ -65,7 +65,7 @@ describe('SetPasswordPageComponent', () => {
     const fixture = await create();
     fixture.componentInstance.form.setValue({ password: 'a-strong-password', confirmation: 'different-password' });
     await fixture.componentInstance.submit();
-    fixture.detectChanges();
+    fixture.componentRef.changeDetectorRef.detectChanges();
     expect(apiPost).not.toHaveBeenCalled();
     expect(fixture.componentInstance.passwordMismatch()).toBe(true);
     expect(fixture.nativeElement.textContent).toContain('The passwords do not match');
