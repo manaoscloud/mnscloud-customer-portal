@@ -38,6 +38,20 @@ export const routes: Routes = [
     ],
   },
   {
+    // Public: mailbox password links are one-time links and must not require a portal session.
+    path: 'webhost/definir-senha',
+    component: GuestLayoutComponent,
+    children: [
+      {
+        path: '',
+        loadComponent: () =>
+          import('./pages/webhost/set-password-page.component').then(
+            (m) => m.SetPasswordPageComponent,
+          ),
+      },
+    ],
+  },
+  {
     path: '',
     component: PortalLayoutComponent,
     canActivate: [authGuard],
