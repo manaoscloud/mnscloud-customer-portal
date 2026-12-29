@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -8,6 +8,7 @@ import { TranslocoPipe } from '@jsverse/transloco';
 import { ApiService } from '../../services/api.service';
 import { LanguagePickerComponent } from '../../core/i18n/language-picker.component';
 import { PortalI18nService } from '../../core/i18n/portal-i18n.service';
+import { TenantBrandService } from '../../core/theme/tenant-brand.service';
 
 type PasswordTokenResponse = {
   status?: string;
@@ -33,8 +34,12 @@ type PageState = 'loading' | 'ready' | 'invalid' | 'success';
     <section class="set-password-panel">
       <header class="set-password-header">
         <div class="brand">
-          <span class="brand-mark">{{ (brand().slice(0, 1) || 'M').toUpperCase() }}</span>
-          <strong>{{ brand() }}</strong>
+          @if (effectiveBrand()?.logoUrl; as logoUrl) {
+            <img [src]="logoUrl" [alt]="effectiveBrand()?.name || 'MNSCloud'" class="brand-logo" />
+          } @else {
+            <span class="brand-mark">{{ (effectiveBrand()?.name || 'M').slice(0, 1).toUpperCase() }}</span>
+          }
+          <strong>{{ effectiveBrand()?.name || 'MNSCloud' }}</strong>
         </div>
         <mcp-language-picker />
       </header>
@@ -67,6 +72,8 @@ type PageState = 'loading' | 'ready' | 'invalid' | 'success';
                 <mat-error>{{ 'webhost.setPassword.passwordRequired' | transloco }}</mat-error>
               } @else if (form.controls.password.hasError('minlength')) {
                 <mat-error>{{ 'webhost.setPassword.passwordMinLength' | transloco }}</mat-error>
+              } @else if (form.controls.password.hasError('sameAsEmail')) {
+                <mat-error>{{ 'webhost.setPassword.passwordSameAsEmail' | transloco }}</mat-error>
               }
             </mat-form-field>
 
@@ -97,6 +104,7 @@ type PageState = 'loading' | 'ready' | 'invalid' | 'success';
     .set-password-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
     .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
     .brand strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .brand-logo { max-height: 36px; max-width: 140px; object-fit: contain; }
     .brand-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; color: var(--mat-sys-on-primary); background: var(--mat-sys-primary); font-weight: 700; }
     .set-password-content { display: grid; gap: 14px; }
     h1 { margin: 0; font: var(--mat-sys-headline-small); font-weight: 650; }
@@ -113,22 +121,34 @@ export class SetPasswordPageComponent implements OnInit, OnDestroy {
   private readonly route = inject(ActivatedRoute);
   private readonly fb = inject(FormBuilder);
   private readonly i18n = inject(PortalI18nService);
+  private readonly tenantBrand = inject(TenantBrandService);
   private token: string | null = null;
   private referrerMeta: HTMLMetaElement | null = null;
+  private readonly tokenBrand = signal<string | null>(null);
 
   readonly state = signal<PageState>('loading');
   readonly submitting = signal(false);
   readonly error = signal<string | null>(null);
   readonly passwordMismatch = signal(false);
   readonly emailAddress = signal('');
-  readonly brand = signal('MNSCloud');
+  readonly effectiveBrand = computed(() => {
+    const publicBrand = this.tenantBrand.brand();
+    return publicBrand ?? (this.tokenBrand() ? { name: this.tokenBrand(), logoUrl: null } : null);
+  });
 
   readonly form = this.fb.group({
-    password: ['', [Validators.required, Validators.minLength(12)]],
+    password: ['', [Validators.required, Validators.minLength(12), (control: { value: unknown }) => {
+      const password = typeof control.value === 'string' ? control.value : '';
+      const address = this.emailAddress();
+      return address && password.trim().toLowerCase() === address.trim().toLowerCase()
+        ? { sameAsEmail: true }
+        : null;
+    }]],
     confirmation: ['', [Validators.required]],
   });
 
   ngOnInit(): void {
+    void this.tenantBrand.loadPublic();
     this.installNoReferrerMeta();
     this.token = this.route.snapshot.queryParamMap.get('token');
     this.removeTokenFromUrl();
@@ -183,7 +203,8 @@ export class SetPasswordPageComponent implements OnInit, OnDestroy {
       const data = response.data ?? response;
       if (!data.emailAddress) throw new Error('Invalid token response');
       this.emailAddress.set(data.emailAddress);
-      this.brand.set(data.brand || 'MNSCloud');
+      this.tokenBrand.set(data.brand || null);
+      this.form.controls.password.updateValueAndValidity();
       this.state.set('ready');
     } catch {
       this.state.set('invalid');
