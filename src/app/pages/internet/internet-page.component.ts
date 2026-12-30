@@ -1,5 +1,12 @@
 import type { ComponentType } from '@angular/cdk/portal';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -21,6 +28,7 @@ import {
   type CustomerPortalIspInvoicePage,
   type CustomerPortalIspNotice,
   type CustomerPortalIspPlan,
+  type CustomerPortalIspSpeedTestResult,
   type CustomerPortalIspSubscription,
   type CustomerPortalIspSubscriptionDetail,
   type CustomerPortalIspSubscriptionRequest,
@@ -31,16 +39,29 @@ import {
   type CustomerPortalIspUsageGranularity,
   type CustomerPortalIspWorkOrder,
   MAX_SUSPEND_START_AHEAD_DAYS,
+  SPEED_TEST_DOWNLOAD_BYTES,
+  SPEED_TEST_PHASE_TIMEOUT_MS,
+  SPEED_TEST_PING_COUNT,
+  SPEED_TEST_UPLOAD_BYTES,
+  type SpeedTestPhase,
+  SpeedTestTimeoutError,
   addLocalDays,
+  buildSpeedTestUploadBlob,
   buildSuspensionRequestBody,
+  calculateMbps,
+  calculatePingMetrics,
   canManageSubscriptionRequests,
   canRequestSuspension,
   equipmentStateKey,
   formatLocalDateInput,
   formatRequestedSummary,
+  formatSpeedMbps,
+  formatSpeedTestBytes,
+  formatSpeedTestDuration,
   invoiceStatusKey,
   isSuspensionStartDateValid,
   mapIspPortalErrorKey,
+  mapSpeedTestErrorKey,
   normalizeNotice,
   normalizeSubscriptionStatus,
   normalizeSuspensionResult,
@@ -48,6 +69,7 @@ import {
   parsePortalDate,
   requestKindKey,
   requestStatusKey,
+  speedComparisonPercent,
   speedLabel,
   suspensionStateKey,
   trafficLabel,
@@ -87,6 +109,19 @@ type SubscriptionUsageState = {
   selectedMonth: string;
   availableMonths: string[];
   data: CustomerPortalIspUsage | null;
+};
+
+type SubscriptionSpeedTestState = {
+  phase: SpeedTestPhase;
+  progressPercent: number;
+  running: boolean;
+  errorKey: string | null;
+  lastResult: CustomerPortalIspSpeedTestResult | null;
+  historyLoading: boolean;
+  historyError: boolean;
+  history: CustomerPortalIspSpeedTestResult[];
+  planDownloadKbps: number | null;
+  planUploadKbps: number | null;
 };
 
 type DiagnoseMetaLine = {
@@ -530,6 +565,190 @@ type DiagnoseOutcomeView = {
                 {{ 'internet.talkToAssistantAction' | transloco }}
               </a>
             </div>
+
+            @if (getSpeedTestState(sub.subscriptionUUID); as stState) {
+              <section
+                class="speed-test-card"
+                [attr.data-speed-test-for]="sub.subscriptionUUID"
+              >
+                <div class="speed-test-header">
+                  <div class="speed-test-title-group">
+                    <h3 class="notices-heading">
+                      <mat-icon>speed</mat-icon>
+                      {{ 'internet.speedTest.title' | transloco }}
+                    </h3>
+                    <span class="speed-test-plan-badge" data-testid="speed-test-plan-speeds">
+                      {{ 'internet.speedTest.contractedPlan' | transloco }}:
+                      {{ speed(stState.planDownloadKbps ?? sub.downloadKbps) }} /
+                      {{ speed(stState.planUploadKbps ?? sub.uploadKbps) }}
+                    </span>
+                  </div>
+
+                  @if (canManageRequests()) {
+                    <div class="speed-test-actions">
+                      @if (stState.running) {
+                        <button
+                          matButton="outlined"
+                          type="button"
+                          data-testid="speed-test-cancel-btn"
+                          (click)="cancelSpeedTest(sub.subscriptionUUID)"
+                        >
+                          <mat-icon>close</mat-icon>
+                          {{ 'internet.speedTest.cancel' | transloco }}
+                        </button>
+                      } @else {
+                        <button
+                          matButton="filled"
+                          type="button"
+                          data-testid="speed-test-start-btn"
+                          (click)="startSpeedTest(sub)"
+                        >
+                          <mat-icon>play_arrow</mat-icon>
+                          {{ 'internet.speedTest.start' | transloco }}
+                        </button>
+                      }
+                    </div>
+                  }
+                </div>
+
+                @if (stState.running) {
+                  <div class="speed-test-progress" role="status" data-testid="speed-test-progress">
+                    <div class="speed-test-progress-label">
+                      <span>{{ speedTestPhaseKey(stState.phase) | transloco }}</span>
+                      <span>{{ stState.progressPercent }}%</span>
+                    </div>
+                    <div class="speed-test-progress-track">
+                      <div
+                        class="speed-test-progress-fill"
+                        [style.width.%]="stState.progressPercent"
+                      ></div>
+                    </div>
+                  </div>
+                }
+
+                @if (stState.phase === 'cancelled') {
+                  <p class="notices-empty" role="status" data-testid="speed-test-cancelled">
+                    {{ 'internet.speedTest.cancelled' | transloco }}
+                  </p>
+                }
+
+                @if (stState.errorKey) {
+                  <p class="notices-error" role="alert" data-testid="speed-test-error">
+                    {{ stState.errorKey | transloco }}
+                  </p>
+                }
+
+                @if (stState.lastResult; as res) {
+                  <div class="speed-test-result" data-testid="speed-test-latest-result">
+                    <div class="speed-test-metric">
+                      <span class="label">{{ 'internet.speedTest.latency' | transloco }}</span>
+                      <strong>{{ res.latencyMs.toFixed(1) }} ms</strong>
+                    </div>
+                    <div class="speed-test-metric">
+                      <span class="label">{{ 'internet.speedTest.jitter' | transloco }}</span>
+                      <strong>{{ res.jitterMs.toFixed(1) }} ms</strong>
+                    </div>
+                    <div class="speed-test-metric">
+                      <span class="label">{{ 'internet.speedTest.download' | transloco }}</span>
+                      <strong>{{ formatMbps(res.downloadMbps) }}</strong>
+                      @if (
+                        speedPercent(
+                          res.downloadMbps,
+                          res.planDownloadKbps ?? stState.planDownloadKbps ?? sub.downloadKbps
+                        );
+                        as dlPct
+                      ) {
+                        <small class="speed-test-comparison">
+                          {{
+                            'internet.speedTest.ofContracted'
+                              | transloco: { percent: dlPct }
+                          }}
+                        </small>
+                      }
+                    </div>
+                    <div class="speed-test-metric">
+                      <span class="label">{{ 'internet.speedTest.upload' | transloco }}</span>
+                      <strong>{{ formatMbps(res.uploadMbps) }}</strong>
+                      @if (
+                        speedPercent(
+                          res.uploadMbps,
+                          res.planUploadKbps ?? stState.planUploadKbps ?? sub.uploadKbps
+                        );
+                        as ulPct
+                      ) {
+                        <small class="speed-test-comparison">
+                          {{
+                            'internet.speedTest.ofContracted'
+                              | transloco: { percent: ulPct }
+                          }}
+                        </small>
+                      }
+                    </div>
+                    <div class="speed-test-metric">
+                      <span class="label">{{ 'internet.speedTest.bytes' | transloco }}</span>
+                      <strong>
+                        ↓ {{ formatTestBytes(res.downloadBytes) }} · ↑
+                        {{ formatTestBytes(res.uploadBytes) }}
+                      </strong>
+                    </div>
+                    <div class="speed-test-metric">
+                      <span class="label">{{ 'internet.speedTest.duration' | transloco }}</span>
+                      <strong>{{ formatTestDuration(res.durationMs) }}</strong>
+                    </div>
+                  </div>
+                }
+
+                <div class="speed-test-history">
+                  <h4 class="work-orders-heading">
+                    <mat-icon>history</mat-icon>
+                    {{ 'internet.speedTest.historyTitle' | transloco }}
+                  </h4>
+                  @if (stState.historyLoading) {
+                    <p class="notices-empty" role="status">
+                      {{ 'internet.speedTest.historyLoading' | transloco }}
+                    </p>
+                  } @else if (stState.historyError) {
+                    <p class="notices-error" role="alert" data-testid="speed-test-history-error">
+                      {{ 'internet.speedTest.historyError' | transloco }}
+                    </p>
+                  } @else if (stState.history.length === 0) {
+                    <p class="notices-empty" data-testid="speed-test-history-empty">
+                      {{ 'internet.speedTest.historyEmpty' | transloco }}
+                    </p>
+                  } @else {
+                    <ul class="speed-test-history-list" data-testid="speed-test-history-list">
+                      @for (item of stState.history; track item.speedTestUUID) {
+                        <li class="speed-test-history-row">
+                          <span class="speed-test-history-date">
+                            {{ formatDate(item.dateCreated) }}
+                          </span>
+                          <span>
+                            {{ 'internet.speedTest.latencyShort' | transloco }}:
+                            <strong>{{ item.latencyMs.toFixed(1) }} ms</strong>
+                            ({{ 'internet.speedTest.jitterShort' | transloco }}:
+                            {{ item.jitterMs.toFixed(1) }} ms)
+                          </span>
+                          <span>
+                            ↓ <strong>{{ formatMbps(item.downloadMbps) }}</strong> · ↑
+                            <strong>{{ formatMbps(item.uploadMbps) }}</strong>
+                          </span>
+                          <span class="speed-test-history-meta">
+                            {{ formatTestDuration(item.durationMs) }} ·
+                            {{
+                              speed(item.planDownloadKbps ?? stState.planDownloadKbps ?? sub.downloadKbps)
+                            }}
+                            /
+                            {{
+                              speed(item.planUploadKbps ?? stState.planUploadKbps ?? sub.uploadKbps)
+                            }}
+                          </span>
+                        </li>
+                      }
+                    </ul>
+                  }
+                </div>
+              </section>
+            }
 
             <section class="usage-section" [attr.data-usage-for]="sub.subscriptionUUID">
               <button
@@ -2092,6 +2311,20 @@ type DiagnoseOutcomeView = {
       font-weight: 600;
       color: var(--mat-sys-on-surface-variant);
     }
+    .speed-test-card{border-top:1px solid var(--mat-sys-outline-variant);padding-top:12px;display:grid;gap:10px}
+    .speed-test-header,.speed-test-title-group,.speed-test-history-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+    .speed-test-header,.speed-test-history-row{justify-content:space-between}
+    .speed-test-plan-badge{padding:3px 9px;border-radius:999px;border:1px solid var(--mat-sys-outline-variant);font-size:12px;color:var(--mat-sys-on-surface-variant)}
+    .speed-test-progress{display:grid;gap:6px}
+    .speed-test-progress-label{display:flex;justify-content:space-between;font-size:13px;color:var(--mat-sys-on-surface-variant)}
+    .speed-test-progress-track{height:8px;border-radius:999px;background:var(--mat-sys-surface-container-highest,#e5e7eb);overflow:hidden}
+    .speed-test-progress-fill{height:100%;border-radius:999px;background:var(--mat-sys-primary,#2563eb);transition:width 150ms ease}
+    .speed-test-result{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;padding:10px;border-radius:8px;border:1px solid var(--mat-sys-outline-variant);background:var(--mat-sys-surface-container-low)}
+    .speed-test-metric{display:grid;gap:2px}
+    .speed-test-metric .label,.speed-test-comparison,.speed-test-history-date,.speed-test-history-meta{font-size:12px;color:var(--mat-sys-on-surface-variant)}
+    .speed-test-history{display:grid;gap:8px}
+    .speed-test-history-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+    .speed-test-history-row{padding:8px 10px;border-radius:8px;background:var(--mat-sys-surface-container-low);font-size:13px}
   `,
 })
 export class InternetPageComponent {
@@ -2101,6 +2334,8 @@ export class InternetPageComponent {
   private readonly i18n = inject(PortalI18nService);
   private readonly snackBar = inject(MatSnackBar);
   private readonly dialog = inject(MatDialog);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly speedTestControllers = new Map<string, AbortController>();
   readonly canManageRequests = computed(() =>
     canManageSubscriptionRequests(this.auth.user()?.role),
   );
@@ -2115,6 +2350,7 @@ export class InternetPageComponent {
   readonly requestResult = signal<CustomerPortalIspCreateRequestResult | null>(null);
   readonly invoicesState = signal<Record<string, SubscriptionInvoicesState>>({});
   readonly usageState = signal<Record<string, SubscriptionUsageState>>({});
+  readonly speedTestState = signal<Record<string, SubscriptionSpeedTestState>>({});
   readonly reissuingPayment = signal<string | null>(null);
   readonly loading = signal(false);
   readonly signupOpen = signal(false);
@@ -2175,9 +2411,14 @@ export class InternetPageComponent {
   readonly workOrderKind = workOrderKindKey;
   readonly workOrderStatus = workOrderStatusKey;
   readonly formatRequested = formatRequestedSummary;
+  readonly formatMbps = formatSpeedMbps;
+  readonly formatTestBytes = formatSpeedTestBytes;
+  readonly formatTestDuration = formatSpeedTestDuration;
+  readonly speedPercent = speedComparisonPercent;
   readonly invoicePageLimit = 12;
 
   constructor() {
+    this.destroyRef.onDestroy(() => this.abortAllSpeedTests());
     void this.load();
   }
 
@@ -2200,6 +2441,7 @@ export class InternetPageComponent {
           this.loadNotices(item.subscriptionUUID),
           this.loadRequests(item.subscriptionUUID),
           this.loadWorkOrders(item.subscriptionUUID),
+          this.loadSpeedTests(item.subscriptionUUID),
         ]),
       );
     } catch {
@@ -3055,6 +3297,257 @@ export class InternetPageComponent {
     const line2 = [district, cityState, zip].filter(Boolean).join(', ');
     const full = [line1, line2].filter(Boolean).join(' — ');
     return full || '—';
+  }
+
+  getSpeedTestState(uuid: string): SubscriptionSpeedTestState {
+    return (
+      this.speedTestState()[uuid] ?? {
+        phase: 'idle',
+        progressPercent: 0,
+        running: false,
+        errorKey: null,
+        lastResult: null,
+        historyLoading: false,
+        historyError: false,
+        history: [],
+        planDownloadKbps: null,
+        planUploadKbps: null,
+      }
+    );
+  }
+
+  speedTestPhaseKey(phase: SpeedTestPhase): string {
+    switch (phase) {
+      case 'ping':
+        return 'internet.speedTest.phase.ping';
+      case 'download':
+        return 'internet.speedTest.phase.download';
+      case 'upload':
+        return 'internet.speedTest.phase.upload';
+      case 'saving':
+        return 'internet.speedTest.phase.saving';
+      default:
+        return 'internet.speedTest.phase.running';
+    }
+  }
+
+  async loadSpeedTests(uuid: string): Promise<void> {
+    this.patchSpeedTestState(uuid, { historyLoading: true, historyError: false });
+    try {
+      const history = await this.internetService.listSpeedTests(uuid);
+      this.patchSpeedTestState(uuid, {
+        historyLoading: false,
+        historyError: false,
+        history: history.items,
+        planDownloadKbps: history.downloadKbps,
+        planUploadKbps: history.uploadKbps,
+      });
+    } catch {
+      this.patchSpeedTestState(uuid, {
+        historyLoading: false,
+        historyError: true,
+      });
+    }
+  }
+
+  async startSpeedTest(sub: CustomerPortalIspSubscription): Promise<void> {
+    if (!this.canManageRequests()) {
+      return;
+    }
+    const uuid = sub.subscriptionUUID;
+    if (this.speedTestControllers.has(uuid)) {
+      return;
+    }
+
+    const controller = new AbortController();
+    this.speedTestControllers.set(uuid, controller);
+    this.patchSpeedTestState(uuid, {
+      running: true,
+      phase: 'ping',
+      progressPercent: 5,
+      errorKey: null,
+    });
+
+    const testStart = performance.now();
+
+    try {
+      const pingSamples: number[] = [];
+      for (let i = 0; i < SPEED_TEST_PING_COUNT; i++) {
+        if (controller.signal.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+        const pingStart = performance.now();
+        await this.runWithPhaseTimeout(
+          controller.signal,
+          SPEED_TEST_PHASE_TIMEOUT_MS,
+          (signal) => this.internetService.speedTestPing(uuid, signal),
+        );
+        pingSamples.push(Math.max(0, performance.now() - pingStart));
+        const pct = 5 + Math.round(((i + 1) / SPEED_TEST_PING_COUNT) * 20);
+        this.patchSpeedTestState(uuid, { progressPercent: pct });
+      }
+      const { latencyMs, jitterMs } = calculatePingMetrics(pingSamples);
+
+      this.patchSpeedTestState(uuid, { phase: 'download', progressPercent: 30 });
+      const dlStart = performance.now();
+      const dlResult = await this.runWithPhaseTimeout(
+        controller.signal,
+        SPEED_TEST_PHASE_TIMEOUT_MS,
+        (signal) =>
+          this.internetService.speedTestDownload(
+            uuid,
+            SPEED_TEST_DOWNLOAD_BYTES,
+            signal,
+            (loaded, total) => {
+              if (total > 0) {
+                const ratio = Math.min(1, loaded / total);
+                this.patchSpeedTestState(uuid, {
+                  progressPercent: 30 + Math.round(ratio * 35),
+                });
+              }
+            },
+          ),
+      );
+      const dlDurationMs = Math.max(1, performance.now() - dlStart);
+      const downloadMbps = calculateMbps(dlResult.bytes, dlDurationMs);
+
+      this.patchSpeedTestState(uuid, { phase: 'upload', progressPercent: 68 });
+      const uploadBlob = buildSpeedTestUploadBlob(SPEED_TEST_UPLOAD_BYTES);
+      const ulStart = performance.now();
+      const ulResult = await this.runWithPhaseTimeout(
+        controller.signal,
+        SPEED_TEST_PHASE_TIMEOUT_MS,
+        (signal) => this.internetService.speedTestUpload(uuid, uploadBlob, signal),
+      );
+      const ulDurationMs = Math.max(1, performance.now() - ulStart);
+      const uploadBytes =
+        ulResult.bytesReceived > 0 ? ulResult.bytesReceived : uploadBlob.size;
+      const uploadMbps = calculateMbps(uploadBytes, ulDurationMs);
+
+      if (controller.signal.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+
+      this.patchSpeedTestState(uuid, { phase: 'saving', progressPercent: 92 });
+      const durationMs = Math.max(1, Math.round(performance.now() - testStart));
+      const userAgent =
+        typeof navigator !== 'undefined' && navigator.userAgent
+          ? navigator.userAgent.slice(0, 160)
+          : undefined;
+
+      const created = await this.runWithPhaseTimeout(
+        controller.signal,
+        SPEED_TEST_PHASE_TIMEOUT_MS,
+        (signal) =>
+          this.internetService.createSpeedTest(
+            uuid,
+            {
+              latencyMs,
+              jitterMs,
+              downloadMbps,
+              uploadMbps,
+              downloadBytes: dlResult.bytes,
+              uploadBytes,
+              durationMs,
+              userAgent,
+            },
+            signal,
+          ),
+      );
+
+      if (controller.signal.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+
+      this.patchSpeedTestState(uuid, {
+        running: false,
+        phase: 'done',
+        progressPercent: 100,
+        errorKey: null,
+        lastResult: created,
+      });
+      await this.loadSpeedTests(uuid);
+    } catch (err) {
+      if (controller.signal.aborted && !(err instanceof SpeedTestTimeoutError)) {
+        this.patchSpeedTestState(uuid, {
+          running: false,
+          phase: 'cancelled',
+          progressPercent: 0,
+          errorKey: null,
+        });
+      } else {
+        this.patchSpeedTestState(uuid, {
+          running: false,
+          phase: 'error',
+          progressPercent: 0,
+          errorKey: mapSpeedTestErrorKey(err),
+        });
+      }
+    } finally {
+      this.speedTestControllers.delete(uuid);
+    }
+  }
+
+  cancelSpeedTest(uuid: string): void {
+    const controller = this.speedTestControllers.get(uuid);
+    if (controller) {
+      controller.abort();
+    }
+    this.patchSpeedTestState(uuid, {
+      running: false,
+      phase: 'cancelled',
+      progressPercent: 0,
+      errorKey: null,
+    });
+  }
+
+  private abortAllSpeedTests(): void {
+    for (const controller of this.speedTestControllers.values()) {
+      controller.abort();
+    }
+    this.speedTestControllers.clear();
+  }
+
+  private async runWithPhaseTimeout<T>(
+    parentSignal: AbortSignal,
+    timeoutMs: number,
+    fn: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    if (parentSignal.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    const phaseController = new AbortController();
+    let timedOut = false;
+    const onParentAbort = () => phaseController.abort();
+    parentSignal.addEventListener('abort', onParentAbort, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      phaseController.abort();
+    }, timeoutMs);
+    try {
+      return await fn(phaseController.signal);
+    } catch (err) {
+      if (timedOut) {
+        throw new SpeedTestTimeoutError();
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      parentSignal.removeEventListener('abort', onParentAbort);
+    }
+  }
+
+  private patchSpeedTestState(
+    uuid: string,
+    patch: Partial<SubscriptionSpeedTestState>,
+  ): void {
+    this.speedTestState.update((prev) => ({
+      ...prev,
+      [uuid]: {
+        ...this.getSpeedTestState(uuid),
+        ...patch,
+      },
+    }));
   }
 
   closeDialogs(): void {
