@@ -9,6 +9,7 @@ import en from '../../../../public/i18n/en-US.json';
 import { AuthService } from '../../core/auth/auth.service';
 import { ApiError, ApiService } from '../../services/api.service';
 import { InternetPageComponent } from './internet-page.component';
+import { InternetService } from './internet.service';
 import {
   AddressChangeRequestDialogComponent,
   ContactUpdateRequestDialogComponent,
@@ -22,8 +23,11 @@ import {
   type CustomerPortalIspSubscription,
   type CustomerPortalIspSubscriptionDetail,
   type CustomerPortalIspSubscriptionStatus,
+  SpeedTestTimeoutError,
   addLocalDays,
   buildSuspensionRequestBody,
+  calculateMbps,
+  calculatePingMetrics,
   canManageSubscriptionRequests,
   canRequestSuspension,
   equipmentStateKey,
@@ -35,9 +39,11 @@ import {
   isValidStateCode,
   isValidZip,
   mapIspPortalErrorKey,
+  mapSpeedTestErrorKey,
   normalizeNotice,
   normalizeSubscriptionStatus,
   noticeKindKey,
+  speedComparisonPercent,
   speedLabel,
   trafficLabel,
   workOrderKindKey,
@@ -1792,6 +1798,252 @@ describe('InternetPageComponent', () => {
       const userEl = userFixture.nativeElement as HTMLElement;
       expect(userEl.querySelector('[data-testid="open-signup-wizard-btn"]')).toBeNull();
       expect(userEl.querySelector('[data-testid="empty-signup-wizard-btn"]')).toBeNull();
+    });
+  });
+
+  describe('speed test card', () => {
+    interface SpeedTestFixtureOptions {
+      role?: string;
+      overrideInternetService?: boolean;
+      speedTestsResponse?: {
+        downloadKbps: number;
+        uploadKbps: number;
+        items: Record<string, unknown>[];
+      };
+      internetServiceOverrides?: Partial<Record<keyof InternetService, unknown>>;
+    }
+
+    async function setupSpeedTestFixture(options: SpeedTestFixtureOptions = {}) {
+      const {
+        role = 'CUSTOMER_OWNER',
+        overrideInternetService = true,
+        speedTestsResponse = { items: [], downloadKbps: 500000, uploadKbps: 250000 },
+        internetServiceOverrides = {},
+      } = options;
+
+      const speedTestApiGet = vi.fn().mockImplementation((endpoint: string) => {
+        if (endpoint === 'customer-portal/isp/subscriptions') {
+          return Promise.resolve({ data: { items: [SUBSCRIPTION] } });
+        }
+        if (endpoint === 'customer-portal/isp/subscriptions/sub-1/speed-tests') {
+          return Promise.resolve({ data: speedTestsResponse });
+        }
+        return Promise.resolve({ data: { items: [] } });
+      });
+
+      const internetServiceMock = {
+        diagnose: vi.fn(),
+        usage: vi.fn(),
+        listRequests: vi.fn().mockResolvedValue([]),
+        createRequest: vi.fn(),
+        listWorkOrders: vi.fn().mockResolvedValue([]),
+        listSpeedTests: vi.fn().mockResolvedValue(speedTestsResponse),
+        createSpeedTest: vi.fn(),
+        speedTestPing: vi.fn().mockResolvedValue(undefined),
+        speedTestDownload: vi.fn().mockResolvedValue({ bytes: 10485760 }),
+        speedTestUpload: vi.fn().mockResolvedValue({ bytesReceived: 8388608, durationMs: 400 }),
+        ...internetServiceOverrides,
+      };
+
+      TestBed.overrideProvider(ApiService, { useValue: { get: speedTestApiGet, post: vi.fn() } });
+      TestBed.overrideProvider(AuthService, { useValue: { user: () => ({ role }) } });
+      if (overrideInternetService) {
+        TestBed.overrideProvider(InternetService, { useValue: internetServiceMock });
+      }
+
+      const fixture = TestBed.createComponent(InternetPageComponent);
+      await fixture.componentInstance.load();
+      fixture.detectChanges();
+
+      return {
+        fixture,
+        el: fixture.nativeElement as HTMLElement,
+        internetService: internetServiceMock,
+      };
+    }
+
+    function rejectOnAbort<T>(signal?: AbortSignal): Promise<T> {
+      return new Promise<T>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+      });
+    }
+
+    it('calculates ping median, jitter, Mbps and comparison', () => {
+      expect(calculatePingMetrics([10, 30, 20, 40, 25])).toEqual({
+        latencyMs: 25,
+        jitterMs: 16.3,
+      });
+      expect(calculateMbps(10_000_000, 1000)).toBe(80);
+      expect(speedComparisonPercent(400, 500000)).toBe(80);
+    });
+
+    it.each([
+      { err: new ApiError('raw internal stack', 403), expected: 'internet.errors.permissionDenied' },
+      { err: new ApiError('raw body', 413), expected: 'internet.speedTest.errors.payloadTooLarge' },
+      { err: new ApiError('Quota 60s', 429), expected: 'internet.speedTest.errors.quotaExceeded' },
+      { err: new ApiError('Concurrent transfer', 409), expected: 'internet.speedTest.errors.concurrentTest' },
+      { err: new SpeedTestTimeoutError(), expected: 'internet.speedTest.errors.timeout' },
+      { err: new Error('unexpected SQL detail'), expected: 'internet.speedTest.errors.failed' },
+    ])('maps speed test error to $expected safely', ({ err, expected }) => {
+      expect(mapSpeedTestErrorKey(err)).toBe(expected);
+    });
+
+    it.each([
+      { role: 'CUSTOMER_USER', canStart: false },
+      { role: 'CUSTOMER_OWNER', canStart: true },
+      { role: 'CUSTOMER_ADMIN', canStart: true },
+    ])('renders history and start button=$canStart for $role', async ({ role, canStart }) => {
+      const { el } = await setupSpeedTestFixture({
+        role,
+        overrideInternetService: false,
+        speedTestsResponse: {
+          downloadKbps: 500000,
+          uploadKbps: 250000,
+          items: [
+            {
+              speedTestUUID: 'st-hist-1',
+              latencyMs: 11.2,
+              jitterMs: 1.5,
+              downloadMbps: 410.5,
+              uploadMbps: 205.1,
+              downloadBytes: 10485760,
+              uploadBytes: 8388608,
+              durationMs: 2400,
+              planDownloadKbps: 500000,
+              planUploadKbps: 250000,
+              dateCreated: '2026-12-28T08:00:00Z',
+            },
+          ],
+        },
+      });
+
+      const startBtn = el.querySelector('[data-testid="speed-test-start-btn"]');
+      if (canStart) {
+        expect(startBtn).not.toBeNull();
+      } else {
+        expect(startBtn).toBeNull();
+      }
+      expect(el.querySelector('[data-testid="speed-test-history-list"]')?.textContent).toContain(
+        '410.5 Mbps',
+      );
+      expect(el.querySelector('[data-testid="speed-test-plan-speeds"]')?.textContent).toContain(
+        '500 Mbps / 250 Mbps',
+      );
+    });
+
+    it('runs 5 pings, download, upload, stores result and updates history', async () => {
+      const createdRecord = {
+        speedTestUUID: 'st-created',
+        latencyMs: 12.0,
+        jitterMs: 1.4,
+        downloadMbps: 440.2,
+        uploadMbps: 220.4,
+        downloadBytes: 10485760,
+        uploadBytes: 8388608,
+        durationMs: 2200,
+        planDownloadKbps: 500000,
+        planUploadKbps: 250000,
+        userAgent: null,
+        dateCreated: '2026-12-28T09:00:00Z',
+      };
+      let historyItems: (typeof createdRecord)[] = [];
+      const createSpeedTest = vi.fn().mockImplementation(async () => {
+        historyItems = [createdRecord];
+        return createdRecord;
+      });
+      const listSpeedTests = vi.fn().mockImplementation(async () => ({
+        items: historyItems,
+        downloadKbps: 500000,
+        uploadKbps: 250000,
+      }));
+
+      const { fixture, el, internetService } = await setupSpeedTestFixture({
+        role: 'CUSTOMER_ADMIN',
+        internetServiceOverrides: { listSpeedTests, createSpeedTest },
+      });
+
+      await fixture.componentInstance.startSpeedTest(SUBSCRIPTION);
+      fixture.detectChanges();
+
+      expect(internetService.speedTestPing).toHaveBeenCalledTimes(5);
+      expect(internetService.speedTestDownload).toHaveBeenCalledTimes(1);
+      expect(internetService.speedTestUpload).toHaveBeenCalledTimes(1);
+      expect(createSpeedTest).toHaveBeenCalledTimes(1);
+      expect(el.querySelector('[data-testid="speed-test-latest-result"]')?.textContent).toContain(
+        '440.2 Mbps',
+      );
+      expect(el.querySelector('[data-testid="speed-test-history-list"]')?.textContent).toContain(
+        '220.4 Mbps',
+      );
+    });
+
+    it('aborts in-flight speed test on cancel without saving a record', async () => {
+      let capturedSignal: AbortSignal | undefined;
+      const speedTestPing = vi.fn().mockImplementation((_uuid: string, signal?: AbortSignal) => {
+        capturedSignal = signal;
+        return rejectOnAbort<void>(signal);
+      });
+
+      const { fixture, el, internetService } = await setupSpeedTestFixture({
+        internetServiceOverrides: {
+          speedTestPing,
+          speedTestDownload: vi.fn(),
+          speedTestUpload: vi.fn(),
+        },
+      });
+
+      const runPromise = fixture.componentInstance.startSpeedTest(SUBSCRIPTION);
+      fixture.detectChanges();
+      (el.querySelector('[data-testid="speed-test-cancel-btn"]') as HTMLButtonElement).click();
+      await runPromise;
+      fixture.detectChanges();
+
+      expect(capturedSignal?.aborted).toBe(true);
+      expect(internetService.createSpeedTest).not.toHaveBeenCalled();
+      expect(el.querySelector('[data-testid="speed-test-cancelled"]')).not.toBeNull();
+    });
+
+    it('aborts createSpeedTest when cancelled during saving phase', async () => {
+      let createSignal: AbortSignal | undefined;
+      const createSpeedTest = vi
+        .fn()
+        .mockImplementation((_uuid: string, _body: unknown, signal?: AbortSignal) => {
+          createSignal = signal;
+          return rejectOnAbort(signal);
+        });
+
+      const { fixture, el } = await setupSpeedTestFixture({
+        internetServiceOverrides: { createSpeedTest },
+      });
+
+      const runPromise = fixture.componentInstance.startSpeedTest(SUBSCRIPTION);
+      await vi.waitFor(() => expect(createSpeedTest).toHaveBeenCalledTimes(1));
+      fixture.detectChanges();
+
+      (el.querySelector('[data-testid="speed-test-cancel-btn"]') as HTMLButtonElement).click();
+      await runPromise;
+      fixture.detectChanges();
+
+      expect(createSignal?.aborted).toBe(true);
+      expect(el.querySelector('[data-testid="speed-test-cancelled"]')).not.toBeNull();
+      expect(el.querySelector('[data-testid="speed-test-latest-result"]')).toBeNull();
+    });
+
+    it('shows mapped error without raw payload when quota or concurrency fails', async () => {
+      const { fixture, el } = await setupSpeedTestFixture({
+        internetServiceOverrides: {
+          speedTestPing: vi.fn().mockRejectedValue(new ApiError('raw sql error detail', 429)),
+          speedTestDownload: vi.fn(),
+          speedTestUpload: vi.fn(),
+        },
+      });
+
+      await fixture.componentInstance.startSpeedTest(SUBSCRIPTION);
+      fixture.detectChanges();
+
+      const errText = el.querySelector('[data-testid="speed-test-error"]')?.textContent ?? '';
+      expect(errText).toContain('Speed test limit reached');
+      expect(errText).not.toContain('raw sql error detail');
     });
   });
 });

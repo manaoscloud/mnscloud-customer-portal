@@ -735,3 +735,278 @@ export function formatRequestedSummary(
   }
   return '';
 }
+
+export const SPEED_TEST_PING_COUNT = 5;
+export const SPEED_TEST_DOWNLOAD_BYTES = 10 * 1024 * 1024;
+export const SPEED_TEST_UPLOAD_BYTES = 8 * 1024 * 1024;
+export const SPEED_TEST_PHASE_TIMEOUT_MS = 30_000;
+export const SPEED_TEST_HISTORY_LIMIT = 20;
+
+export type SpeedTestPhase =
+  | 'idle'
+  | 'ping'
+  | 'download'
+  | 'upload'
+  | 'saving'
+  | 'done'
+  | 'cancelled'
+  | 'error';
+
+export type CustomerPortalIspSpeedTestResult = {
+  speedTestUUID: string;
+  latencyMs: number;
+  jitterMs: number;
+  downloadMbps: number;
+  uploadMbps: number;
+  downloadBytes: number;
+  uploadBytes: number;
+  durationMs: number;
+  planDownloadKbps: number | null;
+  planUploadKbps: number | null;
+  userAgent: string | null;
+  dateCreated: string;
+};
+
+export type CustomerPortalIspSpeedTestHistory = {
+  items: CustomerPortalIspSpeedTestResult[];
+  downloadKbps: number | null;
+  uploadKbps: number | null;
+};
+
+export type CustomerPortalIspCreateSpeedTestBody = {
+  latencyMs: number;
+  jitterMs: number;
+  downloadMbps: number;
+  uploadMbps: number;
+  downloadBytes: number;
+  uploadBytes: number;
+  durationMs: number;
+  userAgent?: string;
+};
+
+export type CustomerPortalIspSpeedTestUploadResult = {
+  bytesReceived: number;
+  durationMs: number;
+};
+
+export class SpeedTestTimeoutError extends Error {
+  constructor() {
+    super('Speed test timed out');
+    this.name = 'SpeedTestTimeoutError';
+  }
+}
+
+function readNumber(...values: unknown[]): number | null {
+  for (const value of values) {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return value;
+    }
+    if (typeof value === 'string' && value.trim()) {
+      const parsed = Number(value);
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+  }
+  return null;
+}
+
+export function normalizeSpeedTestResult(
+  raw: unknown,
+  index = 0,
+): CustomerPortalIspSpeedTestResult | null {
+  const rec = asRecord(raw);
+  if (!rec) return null;
+  const speedTestUUID =
+    readString(
+      rec['speedTestUUID'],
+      rec['SpeedTestUUID'],
+      rec['uuid'],
+      rec['UUID'],
+      rec['IstUUID'],
+    ) ?? `speed-test-${index}`;
+  const latencyMs = readNumber(rec['latencyMs'], rec['LatencyMs'], rec['IstLatencyMs']) ?? 0;
+  const jitterMs = readNumber(rec['jitterMs'], rec['JitterMs'], rec['IstJitterMs']) ?? 0;
+  const downloadMbps =
+    readNumber(rec['downloadMbps'], rec['DownloadMbps'], rec['IstDownloadMbps']) ?? 0;
+  const uploadMbps = readNumber(rec['uploadMbps'], rec['UploadMbps'], rec['IstUploadMbps']) ?? 0;
+  const downloadBytes =
+    readNumber(rec['downloadBytes'], rec['DownloadBytes'], rec['IstDownloadBytes']) ?? 0;
+  const uploadBytes =
+    readNumber(rec['uploadBytes'], rec['UploadBytes'], rec['IstUploadBytes']) ?? 0;
+  const durationMs = readNumber(rec['durationMs'], rec['DurationMs'], rec['IstDurationMs']) ?? 0;
+  const planDownloadKbps = readNumber(
+    rec['planDownloadKbps'],
+    rec['PlanDownloadKbps'],
+    rec['IstPlanDownloadKbps'],
+    rec['downloadKbps'],
+    rec['DownloadKbps'],
+  );
+  const planUploadKbps = readNumber(
+    rec['planUploadKbps'],
+    rec['PlanUploadKbps'],
+    rec['IstPlanUploadKbps'],
+    rec['uploadKbps'],
+    rec['UploadKbps'],
+  );
+  const userAgent = readString(rec['userAgent'], rec['UserAgent'], rec['IstUserAgent']);
+  const dateCreated =
+    readString(rec['dateCreated'], rec['DateCreated'], rec['IstDateCreated'], rec['createdAt']) ??
+    '';
+
+  return {
+    speedTestUUID,
+    latencyMs,
+    jitterMs,
+    downloadMbps,
+    uploadMbps,
+    downloadBytes,
+    uploadBytes,
+    durationMs,
+    planDownloadKbps,
+    planUploadKbps,
+    userAgent,
+    dateCreated,
+  };
+}
+
+export function calculatePingMetrics(samplesMs: readonly number[]): {
+  latencyMs: number;
+  jitterMs: number;
+} {
+  const valid = samplesMs.filter((v) => Number.isFinite(v) && v >= 0);
+  if (valid.length === 0) {
+    return { latencyMs: 0, jitterMs: 0 };
+  }
+  const sorted = [...valid].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const median =
+    sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+
+  let jitter = 0;
+  if (valid.length >= 2) {
+    let diffSum = 0;
+    for (let i = 1; i < valid.length; i++) {
+      diffSum += Math.abs(valid[i] - valid[i - 1]);
+    }
+    jitter = diffSum / (valid.length - 1);
+  }
+
+  return {
+    latencyMs: Math.round(median * 10) / 10,
+    jitterMs: Math.round(jitter * 10) / 10,
+  };
+}
+
+export function calculateMbps(bytes: number, durationMs: number): number {
+  if (!Number.isFinite(bytes) || !Number.isFinite(durationMs) || bytes <= 0 || durationMs <= 0) {
+    return 0;
+  }
+  const mbps = (bytes * 8) / (durationMs * 1000);
+  return Math.round(mbps * 100) / 100;
+}
+
+export function formatSpeedMbps(mbps: number | null | undefined): string {
+  if (typeof mbps !== 'number' || !Number.isFinite(mbps) || mbps <= 0) {
+    return '0 Mbps';
+  }
+  return `${mbps.toFixed(1)} Mbps`;
+}
+
+export function formatSpeedTestBytes(bytes: number | null | undefined): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) {
+    return '0 MB';
+  }
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  if (bytes >= 1024) {
+    return `${Math.round(bytes / 1024)} KB`;
+  }
+  return `${Math.round(bytes)} B`;
+}
+
+export function formatSpeedTestDuration(durationMs: number | null | undefined): string {
+  if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs <= 0) {
+    return '0.0 s';
+  }
+  return `${(durationMs / 1000).toFixed(1)} s`;
+}
+
+export function speedComparisonPercent(
+  measuredMbps: number,
+  planKbps: number | null | undefined,
+): number | null {
+  if (
+    typeof measuredMbps !== 'number' ||
+    !Number.isFinite(measuredMbps) ||
+    typeof planKbps !== 'number' ||
+    !Number.isFinite(planKbps) ||
+    planKbps <= 0
+  ) {
+    return null;
+  }
+  const planMbps = planKbps / 1000;
+  return Math.round((measuredMbps / planMbps) * 100);
+}
+
+export function buildSpeedTestUploadBlob(sizeBytes: number): Blob {
+  const chunkSize = 64 * 1024;
+  const seed = new Uint8Array(Math.min(chunkSize, sizeBytes));
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(seed);
+  } else {
+    for (let i = 0; i < seed.length; i++) {
+      seed[i] = (i * 31 + 17) & 0xff;
+    }
+  }
+  const parts: BlobPart[] = [];
+  let remaining = sizeBytes;
+  while (remaining > 0) {
+    if (remaining >= seed.length) {
+      parts.push(seed);
+      remaining -= seed.length;
+    } else {
+      parts.push(seed.subarray(0, remaining));
+      remaining = 0;
+    }
+  }
+  return new Blob(parts, { type: 'application/octet-stream' });
+}
+
+export function mapSpeedTestErrorKey(error: unknown): string {
+  if (error instanceof SpeedTestTimeoutError) {
+    return 'internet.speedTest.errors.timeout';
+  }
+  if (error instanceof DOMException && error.name === 'TimeoutError') {
+    return 'internet.speedTest.errors.timeout';
+  }
+  if (error instanceof ApiError) {
+    if (error.status === 403) {
+      return 'internet.errors.permissionDenied';
+    }
+    if (error.status === 408) {
+      return 'internet.speedTest.errors.timeout';
+    }
+    if (error.status === 413) {
+      return 'internet.speedTest.errors.payloadTooLarge';
+    }
+    if (error.status === 429) {
+      return 'internet.speedTest.errors.quotaExceeded';
+    }
+    if (error.status === 409) {
+      return 'internet.speedTest.errors.concurrentTest';
+    }
+    const combined = `${error.code ?? ''} ${error.message}`.toLowerCase();
+    if (/quota|rate.?limit|too many|60\s*s|24\s*h/.test(combined)) {
+      return 'internet.speedTest.errors.quotaExceeded';
+    }
+    if (/concurrent|in.?progress|already running|simult/.test(combined)) {
+      return 'internet.speedTest.errors.concurrentTest';
+    }
+    if (/timeout|timed out/.test(combined)) {
+      return 'internet.speedTest.errors.timeout';
+    }
+  }
+  return 'internet.speedTest.errors.failed';
+}
