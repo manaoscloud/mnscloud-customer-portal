@@ -1,4 +1,9 @@
+import { TestBed } from '@angular/core/testing';
+import { TranslocoTestingModule } from '@jsverse/transloco';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiService } from '../../services/api.service';
 import {
+  SecurityPageComponent,
   campaignTarget,
   antivirusName,
   CHECK_CODES,
@@ -127,5 +132,118 @@ describe('Security portal page helpers', () => {
         {},
       ]),
     ).toBe(3);
+  });
+});
+
+describe('SecurityPageComponent email notices', () => {
+  // The page loads in its constructor with plain promises; let them resolve before asserting.
+  async function settle(fixture: { detectChanges(): void; whenStable(): Promise<unknown> }) {
+    for (let i = 0; i < 3; i++) {
+      fixture.detectChanges();
+      await new Promise((resolve) => setTimeout(resolve));
+      await fixture.whenStable();
+    }
+    fixture.detectChanges();
+  }
+
+  let get: ReturnType<typeof vi.fn>;
+  let put: ReturnType<typeof vi.fn>;
+
+  function configure(prefs: Record<string, unknown> | null) {
+    get = vi.fn().mockImplementation(async (endpoint: string) => {
+      if (endpoint === 'customer-portal/cyber-security/accounts') {
+        return { data: { items: [] } };
+      }
+      if (endpoint === 'customer-portal/cyber-security/notification-preferences') {
+        return prefs ? { data: prefs } : { data: null };
+      }
+      return { data: null };
+    });
+    put = vi.fn();
+
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      imports: [
+        SecurityPageComponent,
+        TranslocoTestingModule.forRoot({
+          langs: { 'pt-BR': pt },
+          translocoConfig: { availableLangs: ['pt-BR'], defaultLang: 'pt-BR' },
+          preloadLangs: true,
+        }),
+      ],
+      providers: [{ provide: ApiService, useValue: { get, put } }],
+    });
+  }
+
+  beforeEach(() => {
+    configure(null);
+  });
+
+  it('hides the email notices card when available is falsy', async () => {
+    configure({ urgent: 0, resolved: 0, email: 'ops@example.com', available: 0 });
+    const fixture = TestBed.createComponent(SecurityPageComponent);
+    await settle(fixture);
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('.notifications-card')).toBeNull();
+  });
+
+  it('renders email notices when available and sends PUT with category on toggle', async () => {
+    configure({ urgent: 1, resolved: 0, email: 'sec@example.com', available: 1 });
+    put.mockResolvedValueOnce({
+      data: { urgent: false, resolved: false, email: 'sec@example.com', available: true },
+    });
+    put.mockResolvedValueOnce({
+      data: { urgent: false, resolved: true, email: 'sec@example.com', available: true },
+    });
+
+    const fixture = TestBed.createComponent(SecurityPageComponent);
+    await settle(fixture);
+
+    const el = fixture.nativeElement as HTMLElement;
+    const card = el.querySelector('.notifications-card');
+    expect(card).not.toBeNull();
+    expect(card?.textContent).toContain('sec@example.com');
+
+    const urgentSwitch = el.querySelector('[data-testid="notice-toggle-urgent"] button[role="switch"]') as HTMLButtonElement;
+    expect(urgentSwitch.getAttribute('aria-checked')).toBe('true');
+    urgentSwitch.click();
+    await settle(fixture);
+
+    expect(put).toHaveBeenCalledWith('customer-portal/cyber-security/notification-preferences', {
+      category: 'urgent',
+      email: false,
+    });
+    expect(urgentSwitch.getAttribute('aria-checked')).toBe('false');
+
+    const resolvedSwitch = el.querySelector('[data-testid="notice-toggle-resolved"] button[role="switch"]') as HTMLButtonElement;
+    expect(resolvedSwitch.getAttribute('aria-checked')).toBe('false');
+    resolvedSwitch.click();
+    await settle(fixture);
+
+    expect(put).toHaveBeenCalledWith('customer-portal/cyber-security/notification-preferences', {
+      category: 'resolved',
+      email: true,
+    });
+    expect(resolvedSwitch.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('shows no-email hint when email is null and reverts with error on PUT failure', async () => {
+    configure({ urgent: false, resolved: true, email: null, available: true });
+    put.mockRejectedValueOnce(new Error('network error'));
+
+    const fixture = TestBed.createComponent(SecurityPageComponent);
+    await settle(fixture);
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('.notifications-card')?.textContent).toContain(pt['security.notifications.noEmail']);
+
+    const urgentSwitch = el.querySelector('[data-testid="notice-toggle-urgent"] button[role="switch"]') as HTMLButtonElement;
+    expect(urgentSwitch.getAttribute('aria-checked')).toBe('false');
+    urgentSwitch.click();
+    await settle(fixture);
+
+    expect(urgentSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(el.querySelector('.notifications-error')?.textContent).toContain(pt['security.notifications.saveFailed']);
   });
 });
