@@ -103,6 +103,28 @@ export type WebhostDnsRecord = {
   CreatedAt: string;
 };
 
+export type WebhostConnectionProfile = {
+  hostUuid: string;
+  domain: string;
+  mode: 'server' | 'alias';
+  aliasStatus: 'disabled' | 'active';
+  serviceDomain: string | null;
+  username: string | null;
+  incoming: {
+    imap: { host: string | null; port: number; security: string };
+    pop3: { host: string | null; port: number; security: string };
+  };
+  outgoing: {
+    smtp: { host: string | null; port: number; security: string };
+    smtpFallback: { host: string | null; port: number; security: string };
+    auth: string;
+  };
+  webmailUrl: string | null;
+  site: { domain: string; temporaryUrl: string | null };
+  files: { protocol: string | null; host: string | null; port: number | null; available: boolean };
+  limits: { mailboxQuotaMb: number | null; maxMailboxes: number | null };
+};
+
 type HostsResponse = {
   items: WebhostHost[];
 };
@@ -182,7 +204,7 @@ const REFRESH_MAX_ROUNDS = 36;
 
         @if (selectedHost(); as current) {
           <section class="host-details">
-            <mat-tab-group animationDuration="0ms">
+            <mat-tab-group animationDuration="0ms" [selectedIndex]="selectedTabIndex()" (selectedIndexChange)="onTabChange($event, current)">
               <!-- Aba: Visão Geral -->
               <mat-tab [label]="'webhost.tab.overview' | transloco">
                 <div class="tab-content">
@@ -216,6 +238,79 @@ const REFRESH_MAX_ROUNDS = 36;
                       </div>
                     }
                   </div>
+                </div>
+              </mat-tab>
+
+              <!-- Aba: Configurar e-mail -->
+              <mat-tab [label]="'webhost.tab.configure' | transloco">
+                <div class="tab-content">
+                  @if (profileLoading()) {
+                    <p role="status">{{ 'webhost.connection.loading' | transloco }}</p>
+                  } @else if (profileError()) {
+                    <p class="card" role="alert">{{ 'webhost.connection.error' | transloco }}</p>
+                  } @else if (profileVisible() && connectionProfile(); as profile) {
+                    @if (isValidConnectionProfile(profile)) {
+                    <div class="connection-header">
+                      <div>
+                        <h3>{{ 'webhost.connection.title' | transloco }}</h3>
+                        <p>{{ 'webhost.connection.description' | transloco }}</p>
+                      </div>
+                      <span class="badge" [class.badge-active]="profile.aliasStatus === 'active'">
+                        {{ profile.mode === 'alias' ? ('webhost.connection.aliasMode' | transloco) : ('webhost.connection.serverMode' | transloco) }}
+                      </span>
+                    </div>
+
+                    <div class="connection-grid">
+                      <div class="card connection-section">
+                        <h4>{{ 'webhost.connection.incoming' | transloco }}</h4>
+                        <div class="connection-row">
+                          <span>{{ 'webhost.connection.imap' | transloco }}</span>
+                          <strong>{{ connectionDisplay(connectionImap(profile)) | transloco }}</strong>
+                          <button mat-icon-button (click)="copyValue(connectionImap(profile)?.host ?? null)" [disabled]="!connectionImap(profile)?.host" [title]="'webhost.connection.copy' | transloco"><mat-icon>content_copy</mat-icon></button>
+                          <button mat-icon-button (click)="copyValue(connectionValue(connectionImap(profile)))" [disabled]="!connectionImap(profile)?.host" [title]="'webhost.connection.copyAll' | transloco"><mat-icon>content_copy</mat-icon></button>
+                        </div>
+                        <div class="connection-row">
+                          <span>{{ 'webhost.connection.pop3' | transloco }}</span>
+                          <strong>{{ connectionDisplay(connectionPop3(profile)) | transloco }}</strong>
+                          <button mat-icon-button (click)="copyValue(connectionPop3(profile)?.host ?? null)" [disabled]="!connectionPop3(profile)?.host" [title]="'webhost.connection.copy' | transloco"><mat-icon>content_copy</mat-icon></button>
+                          <button mat-icon-button (click)="copyValue(connectionValue(connectionPop3(profile)))" [disabled]="!connectionPop3(profile)?.host" [title]="'webhost.connection.copyAll' | transloco"><mat-icon>content_copy</mat-icon></button>
+                        </div>
+                      </div>
+                      <div class="card connection-section">
+                        <h4>{{ 'webhost.connection.outgoing' | transloco }}</h4>
+                        <div class="connection-row">
+                          <span>{{ 'webhost.connection.smtp' | transloco }}</span>
+                          <strong>{{ connectionDisplay(profile.outgoing?.smtp) | transloco }}</strong>
+                          <button mat-icon-button (click)="copyValue(profile.outgoing?.smtp?.host ?? null)" [disabled]="!profile.outgoing?.smtp?.host" [title]="'webhost.connection.copy' | transloco"><mat-icon>content_copy</mat-icon></button>
+                          <button mat-icon-button (click)="copyValue(connectionValue(profile.outgoing?.smtp))" [disabled]="!profile.outgoing?.smtp?.host" [title]="'webhost.connection.copyAll' | transloco"><mat-icon>content_copy</mat-icon></button>
+                        </div>
+                        <div class="connection-row">
+                          <span>{{ 'webhost.connection.smtpFallback' | transloco }}</span>
+                          <strong>{{ connectionDisplay(profile.outgoing?.smtpFallback) | transloco }}</strong>
+                          <button mat-icon-button (click)="copyValue(profile.outgoing?.smtpFallback?.host ?? null)" [disabled]="!profile.outgoing?.smtpFallback?.host" [title]="'webhost.connection.copy' | transloco"><mat-icon>content_copy</mat-icon></button>
+                          <button mat-icon-button (click)="copyValue(connectionValue(profile.outgoing?.smtpFallback))" [disabled]="!profile.outgoing?.smtpFallback?.host" [title]="'webhost.connection.copyAll' | transloco"><mat-icon>content_copy</mat-icon></button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="card connection-section connection-details">
+                      <div class="connection-row"><span>{{ 'webhost.connection.username' | transloco }}</span><strong>{{ (profile.username || 'webhost.connection.fullAddress') | transloco }}</strong><button mat-icon-button (click)="copyValue(profile.username)" [disabled]="!profile.username" [title]="'webhost.connection.copy' | transloco"><mat-icon>content_copy</mat-icon></button></div>
+                      <div class="connection-row"><span>{{ 'webhost.connection.webmail' | transloco }}</span><strong>{{ profile.webmailUrl || ('webhost.connection.notConfigured' | transloco) }}</strong><button mat-icon-button (click)="copyValue(profile.webmailUrl)" [disabled]="!profile.webmailUrl" [title]="'webhost.connection.copy' | transloco"><mat-icon>content_copy</mat-icon></button></div>
+                      <div class="connection-row"><span>{{ 'webhost.connection.site' | transloco }}</span><strong>{{ profile.site?.domain || profile.domain }}</strong><button mat-icon-button (click)="copyValue(profile.site?.domain || profile.domain)" [title]="'webhost.connection.copy' | transloco"><mat-icon>content_copy</mat-icon></button></div>
+                    </div>
+
+                    <div class="card gmail-notice">
+                      <h4>{{ 'webhost.connection.gmail.title' | transloco }}</h4>
+                      <p>{{ 'webhost.connection.gmail.text' | transloco }}</p>
+                    </div>
+                    <div class="guides">
+                      <h4>{{ 'webhost.connection.guides' | transloco }}</h4>
+                      @for (guide of connectionGuideKeys; track guide) {
+                        <details class="card guide"><summary>{{ ('webhost.connection.guide.' + guide + '.title') | transloco }}</summary><p>{{ ('webhost.connection.guide.' + guide + '.text') | transloco }}</p></details>
+                      }
+                    </div>
+                    }
+                  }
                 </div>
               </mat-tab>
 
@@ -282,6 +377,7 @@ const REFRESH_MAX_ROUNDS = 36;
                                   <mat-icon>refresh</mat-icon> {{ 'webhost.retry.button' | transloco }}
                                 </button>
                               }
+                              <button mat-stroked-button (click)="openConnectionProfile(current, mail.Email, $event)">{{ 'webhost.emails.configure' | transloco }}</button>
                               <button mat-icon-button (click)="openQuotaModal(mail)" [title]="'webhost.emails.updateQuota' | transloco">
                                 <mat-icon>data_usage</mat-icon>
                               </button>
@@ -831,6 +927,24 @@ const REFRESH_MAX_ROUNDS = 36;
     .support-icon { font-size: 48px; width: 48px; height: 48px; color: var(--mat-sys-primary, #1976d2); }
     .support-box h3 { margin: 0 0 8px 0; }
     .support-box p { margin: 0; color: var(--mat-sys-on-surface-variant, #666); }
+    .connection-header { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; margin-bottom: 20px; }
+    .connection-header h3, .connection-header p { margin: 0 0 6px; }
+    .connection-header p { color: var(--mat-sys-on-surface-variant, #666); }
+    .connection-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+    .connection-section { padding: 16px; border: 1px solid var(--mat-sys-outline-variant, #eee); }
+    .connection-section h4, .guides h4 { margin: 0 0 12px; }
+    .connection-row { display: grid; grid-template-columns: minmax(90px, 0.7fr) minmax(0, 2fr) auto; align-items: center; gap: 8px; min-height: 44px; border-bottom: 1px solid var(--mat-sys-outline-variant, #eee); }
+    .connection-row:last-child { border-bottom: 0; }
+    .connection-row span { color: var(--mat-sys-on-surface-variant, #666); font-size: 0.85rem; }
+    .connection-row strong { overflow-wrap: anywhere; }
+    .connection-details { margin-top: 16px; }
+    .gmail-notice { margin: 16px 0; padding: 16px; border: 1px solid var(--mat-sys-primary, #1976d2); }
+    .gmail-notice h4, .gmail-notice p { margin: 0 0 8px; }
+    .gmail-notice p { margin-bottom: 0; }
+    .guides { margin-top: 20px; }
+    .guide { padding: 12px 16px; margin-bottom: 8px; }
+    .guide summary { cursor: pointer; font-weight: 600; }
+    .guide p { margin: 12px 0 0; color: var(--mat-sys-on-surface-variant, #666); }
   `],
 })
 export class WebhostPageComponent {
@@ -847,6 +961,12 @@ export class WebhostPageComponent {
   readonly emails = signal<WebhostEmail[]>([]);
   readonly databases = signal<WebhostDatabaseData | null>(null);
   readonly dnsRecords = signal<WebhostDnsRecord[]>([]);
+  readonly connectionProfile = signal<WebhostConnectionProfile | null>(null);
+  readonly profileVisible = signal(false);
+  readonly profileLoading = signal(false);
+  readonly profileError = signal(false);
+  readonly selectedTabIndex = signal(0);
+  readonly connectionGuideKeys = ['outlookClassic', 'outlookNew', 'thunderbird', 'appleMail', 'gmailApp', 'samsungEmail'];
 
   readonly loading = signal(false);
   readonly loadingSub = signal(false);
@@ -963,7 +1083,13 @@ export class WebhostPageComponent {
   }
 
   selectHost(host: WebhostHost): Promise<void> {
+    const changed = this.selectedHost()?.HwhUUID !== host.HwhUUID;
     this.selectedHost.set(host);
+    if (changed) {
+      this.connectionProfile.set(null);
+      this.profileVisible.set(false);
+      this.profileError.set(false);
+    }
     return this.loadHostDetails(host);
   }
 
@@ -1060,6 +1186,80 @@ export class WebhostPageComponent {
     } finally {
       this.actionLoading.set(false);
     }
+  }
+
+  onTabChange(index: number, host: WebhostHost): void {
+    this.selectedTabIndex.set(index);
+    if (index === 1 && this.connectionProfile()?.hostUuid !== host.HwhUUID) {
+      void this.loadConnectionProfile(host);
+    }
+  }
+
+  async loadConnectionProfile(host: WebhostHost, mailbox?: string): Promise<void> {
+    this.profileLoading.set(true);
+    this.profileError.set(false);
+    try {
+      const localPart = mailbox?.split('@', 1)[0]?.trim() || undefined;
+      const query = localPart ? `?mailbox=${encodeURIComponent(localPart)}` : '';
+      const response = await this.api.get<ApiEnvelope<WebhostConnectionProfile>>(
+        `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/connection-profile${query}`,
+      );
+      if (
+        !response.data?.hostUuid ||
+        (response.data.mode !== 'server' && response.data.mode !== 'alias') ||
+        !response.data.incoming ||
+        !response.data.outgoing
+      ) {
+        this.connectionProfile.set(null);
+        this.profileVisible.set(false);
+        return;
+      }
+      this.connectionProfile.set(response.data);
+      this.profileVisible.set(true);
+    } catch {
+      this.connectionProfile.set(null);
+      this.profileVisible.set(false);
+      this.profileError.set(true);
+    } finally {
+      this.profileLoading.set(false);
+    }
+  }
+
+  displayHost(host: string | null): string {
+    return host || 'webhost.connection.notConfigured';
+  }
+
+  connectionValue(connection: { host: string | null; port: number; security: string } | null | undefined): string {
+    return connection?.host ? `${connection.host}:${connection.port} (${connection.security.toUpperCase()})` : '';
+  }
+
+  connectionDisplay(connection: { host: string | null; port: number; security: string } | null | undefined): string {
+    return connection?.host ? this.connectionValue(connection) : this.displayHost(null);
+  }
+
+  connectionImap(profile: WebhostConnectionProfile | null | undefined): WebhostConnectionProfile['incoming']['imap'] | null {
+    const incoming = profile && profile.incoming;
+    return incoming ? incoming.imap ?? null : null;
+  }
+
+  connectionPop3(profile: WebhostConnectionProfile | null | undefined): WebhostConnectionProfile['incoming']['pop3'] | null {
+    const incoming = profile && profile.incoming;
+    return incoming ? incoming.pop3 ?? null : null;
+  }
+
+  isValidConnectionProfile(profile: WebhostConnectionProfile | null | undefined): boolean {
+    return Boolean(profile && profile.incoming && profile.outgoing);
+  }
+
+  async copyValue(value: string | null): Promise<void> {
+    if (!value) return;
+    await navigator.clipboard?.writeText(value);
+  }
+
+  openConnectionProfile(host: WebhostHost, mailbox: string, event?: Event): void {
+    event?.stopPropagation();
+    this.selectedTabIndex.set(1);
+    void this.loadConnectionProfile(host, mailbox);
   }
 
   // --- Emails Actions ---
