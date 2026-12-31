@@ -5,12 +5,20 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { ApiService } from '../../services/api.service';
 import type { ApiEnvelope } from '../../models/session.model';
 import { RiskRulesPanelComponent } from './risk-rules-panel.component';
 
+export type NotificationCategory = 'urgent' | 'resolved';
+export type NotificationPreferences = {
+  urgent: boolean | number;
+  resolved: boolean | number;
+  email: string | null;
+  available: boolean | number;
+};
 export type SecurityAccount = {
   CyaUUID: string;
   CyaName: string;
@@ -402,7 +410,7 @@ export function canRequestUnblock(account: SecurityAccount | null, block: Block)
 /** Security of the Cyber Security accounts the provider published to this customer, by grant. */
 @Component({
   selector: 'mcp-security-page',
-  imports: [FormsModule, MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatSelectModule, MatTooltipModule, TranslocoPipe, RiskRulesPanelComponent],
+  imports: [FormsModule, MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatSelectModule, MatSlideToggleModule, MatTooltipModule, TranslocoPipe, RiskRulesPanelComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="page">
@@ -433,6 +441,42 @@ export function canRequestUnblock(account: SecurityAccount | null, block: Block)
         </mat-form-field>
       } @else if (account()) {
         <p class="account-name">{{ account()!.CyaName }}</p>
+      }
+
+      @if (notificationPrefs(); as prefs) {
+        <section class="card notifications-card no-print" aria-labelledby="security-notifications-title">
+          <div class="notifications-header">
+            <h2 id="security-notifications-title">{{ 'security.notifications.title' | transloco }}</h2>
+            <p class="hint">
+              @if (prefs.email) {
+                {{ 'security.notifications.recipient' | transloco: { email: prefs.email } }}
+              } @else {
+                {{ 'security.notifications.noEmail' | transloco }}
+              }
+            </p>
+          </div>
+          <div class="notifications-toggles">
+            <mat-slide-toggle
+              data-testid="notice-toggle-urgent"
+              [checked]="flag(prefs.urgent)"
+              [disabled]="!!savingNotification().urgent"
+              (change)="toggleNotification('urgent', $event.checked)"
+            >
+              {{ 'security.notifications.urgent' | transloco }}
+            </mat-slide-toggle>
+            <mat-slide-toggle
+              data-testid="notice-toggle-resolved"
+              [checked]="flag(prefs.resolved)"
+              [disabled]="!!savingNotification().resolved"
+              (change)="toggleNotification('resolved', $event.checked)"
+            >
+              {{ 'security.notifications.resolved' | transloco }}
+            </mat-slide-toggle>
+          </div>
+          @if (notificationError(); as err) {
+            <p class="notifications-error" role="alert">{{ err | transloco }}</p>
+          }
+        </section>
       }
 
       @if (account()) {
@@ -1181,6 +1225,10 @@ export function canRequestUnblock(account: SecurityAccount | null, block: Block)
     .badge.coverage-unsupported { background: var(--error-container, #fde7e9); color: var(--on-error-container, #8c1d18); }
     .coverage-notice { margin-bottom: 12px; border-inline-start: 4px solid var(--warning-color, #b06000); }
     .detail p { margin: 4px 0; }
+    .notifications-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 12px 16px; margin-bottom: 16px; }
+    .notifications-header h2 { margin: 0; font-size: 1rem; }
+    .notifications-toggles { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+    .notifications-error { flex-basis: 100%; margin: 0; font-size: 0.9rem; color: var(--mat-sys-error, #b3261e); }
     .command { display: block; margin: 6px 0; padding: 8px; font-family: monospace; overflow-wrap: anywhere; white-space: pre-wrap; background: var(--surface-container, rgba(0, 0, 0, 0.05)); border-radius: 6px; }
     @media print { .no-print, .tabs, .account-select { display: none !important; } }
     .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -1221,6 +1269,13 @@ export class SecurityPageComponent {
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
+  readonly preferences = signal<NotificationPreferences | null>(null);
+  readonly notificationPrefs = computed(() => {
+    const prefs = this.preferences();
+    return prefs && this.flag(prefs.available) ? prefs : null;
+  });
+  readonly savingNotification = signal<Partial<Record<NotificationCategory, boolean>>>({});
+  readonly notificationError = signal<string | null>(null);
   readonly dashboard = signal<Dashboard | null>(null);
   readonly servers = signal<Server[]>([]);
   readonly hardening = signal<HardeningServer[]>([]);
@@ -1275,7 +1330,13 @@ export class SecurityPageComponent {
     this.loading.set(true);
     this.error.set(null);
     try {
-      const response = await this.api.get<ApiEnvelope<{ items: SecurityAccount[] }>>('customer-portal/cyber-security/accounts');
+      const [response, prefsResponse] = await Promise.all([
+        this.api.get<ApiEnvelope<{ items: SecurityAccount[] }>>('customer-portal/cyber-security/accounts'),
+        this.api
+          .get<ApiEnvelope<NotificationPreferences>>('customer-portal/cyber-security/notification-preferences')
+          .catch(() => null),
+      ]);
+      this.preferences.set(prefsResponse?.data ?? null);
       const items = response.data?.items ?? [];
       this.accounts.set(items);
       if (items.length > 0) await this.selectAccount(items[0].CyaUUID);
@@ -1283,6 +1344,29 @@ export class SecurityPageComponent {
       this.error.set('security.error');
     } finally {
       this.loading.set(false);
+    }
+  }
+
+  async toggleNotification(category: NotificationCategory, enabled: boolean) {
+    const current = this.preferences();
+    if (!current || !this.flag(current.available)) return;
+    const previousValue = current[category];
+    this.notificationError.set(null);
+    this.preferences.update((latest) => (latest ? { ...latest, [category]: enabled } : latest));
+    this.savingNotification.update((state) => ({ ...state, [category]: true }));
+    try {
+      const response = await this.api.put<ApiEnvelope<NotificationPreferences>>(
+        'customer-portal/cyber-security/notification-preferences',
+        { category, email: enabled },
+      );
+      if (response?.data) {
+        this.preferences.set(response.data);
+      }
+    } catch {
+      this.preferences.update((latest) => (latest ? { ...latest, [category]: previousValue } : latest));
+      this.notificationError.set('security.notifications.saveFailed');
+    } finally {
+      this.savingNotification.update((state) => ({ ...state, [category]: false }));
     }
   }
 
