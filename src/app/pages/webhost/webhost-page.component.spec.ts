@@ -244,4 +244,145 @@ describe('WebhostPageComponent', () => {
     await comp.deleteDnsRecord(mockHost, mockDnsRecord);
     expect(apiDelete).toHaveBeenCalledWith(expect.stringContaining('dns/hwz-1'));
   });
+
+  it('calls the API paths of database users, grants and mailbox passwords', async () => {
+    const fixture = TestBed.createComponent(WebhostPageComponent);
+    fixture.detectChanges();
+    const comp = fixture.componentInstance;
+    await comp.loadHosts();
+
+    comp.dbUsername.set('app');
+    comp.dbUserPassword.set('Another-Secret-2026');
+    await comp.createDatabaseUser(mockHost);
+    expect(apiPost).toHaveBeenCalledWith(
+      'customer-portal/webhost/hosts/hwh-1/database-users',
+      expect.objectContaining({ username: 'app' }),
+    );
+    await comp.deleteDatabaseUser(mockHost, mockDatabaseData.users[0]);
+    expect(apiDelete).toHaveBeenCalledWith('customer-portal/webhost/hosts/hwh-1/database-users/hdu-1');
+
+    comp.grantDbUUID.set('hwd-1');
+    comp.grantUserUUID.set('hdu-1');
+    await comp.createDatabaseGrant(mockHost);
+    expect(apiPost).toHaveBeenCalledWith(
+      'customer-portal/webhost/hosts/hwh-1/database-grants',
+      { databaseUUID: 'hwd-1', userUUID: 'hdu-1' },
+    );
+    await comp.deleteDatabaseGrant(mockHost, mockDatabaseData.grants[0]);
+    expect(apiDelete).toHaveBeenCalledWith('customer-portal/webhost/hosts/hwh-1/database-grants/hdg-1');
+
+    comp.openPasswordModal(mockEmail);
+    comp.resetPasswordValue.set('Mailbox-Secret-2026');
+    await comp.saveEmailPassword(mockHost, 'hwe-1');
+    expect(apiPost).toHaveBeenCalledWith(
+      'customer-portal/webhost/hosts/hwh-1/emails/hwe-1/reset-password',
+      { password: 'Mailbox-Secret-2026' },
+    );
+    expect(apiPut).not.toHaveBeenCalledWith(expect.stringContaining('/password'), expect.anything());
+  });
+
+  it('shows translated states and the reason of a failure, never the raw status', () => {
+    const fixture = TestBed.createComponent(WebhostPageComponent);
+    const comp = fixture.componentInstance;
+    expect(comp.stateKey('active', 'provisioned')).toBe('webhost.state.active');
+    expect(comp.stateKey('active', 'pending')).toBe('webhost.state.pending');
+    expect(comp.stateKey('pending', 'provisioning')).toBe('webhost.state.provisioning');
+    expect(comp.stateKey('pending', 'failed')).toBe('webhost.state.failed');
+    expect(comp.stateKey('inactive', 'manual')).toBe('webhost.state.inactive');
+    expect(comp.reasonKey('password_rejected')).toBe('webhost.reason.password_rejected');
+    expect(comp.reasonKey(undefined)).toBe('webhost.reason.unknown');
+    expect(comp.t('webhost.state.failed')).toBe('Failed');
+  });
+
+  it('retries a failed resource through its retry route', async () => {
+    const fixture = TestBed.createComponent(WebhostPageComponent);
+    fixture.detectChanges();
+    const comp = fixture.componentInstance;
+    await comp.loadHosts();
+
+    await comp.retryResource(mockHost, 'databases', 'hwd-1');
+    expect(apiPost).toHaveBeenCalledWith(
+      'customer-portal/webhost/hosts/hwh-1/databases/hwd-1/retry',
+      {},
+    );
+    await comp.retryResource(mockHost, 'dns', 'hwz-1');
+    expect(apiPost).toHaveBeenCalledWith('customer-portal/webhost/hosts/hwh-1/dns/hwz-1/retry', {});
+
+    comp.openRetryDatabaseUser(mockDatabaseData.users[0]);
+    comp.retryDatabaseUserPassword.set('short');
+    apiPost.mockClear();
+    await comp.retryDatabaseUser(mockHost, 'hdu-1');
+    expect(apiPost).not.toHaveBeenCalled();
+    comp.retryDatabaseUserPassword.set('Another-Secret-2026');
+    await comp.retryDatabaseUser(mockHost, 'hdu-1');
+    expect(apiPost).toHaveBeenCalledWith(
+      'customer-portal/webhost/hosts/hwh-1/database-users/hdu-1/retry',
+      { password: 'Another-Secret-2026' },
+    );
+    expect(comp.retryingDatabaseUserUUID()).toBeNull();
+    expect(comp.actionStatus()).toBe('success');
+  });
+
+  it('refreshes by itself while an operation is in flight and stops when it ends', async () => {
+    vi.useFakeTimers();
+    try {
+      let state = 'pending';
+      apiGet.mockImplementation((path: string) => {
+        if (path.endsWith('/emails')) {
+          return Promise.resolve({
+            data: { items: [{ ...mockEmail, HweProvisionStatus: state }] },
+          });
+        }
+        if (path.endsWith('/databases')) return Promise.resolve({ data: mockDatabaseData });
+        if (path.endsWith('/dns')) return Promise.resolve({ data: { items: [mockDnsRecord] } });
+        return Promise.resolve({ data: { items: [mockHost] } });
+      });
+      const fixture = TestBed.createComponent(WebhostPageComponent);
+      const comp = fixture.componentInstance;
+      await comp.loadHosts();
+      const emailCalls = () =>
+        apiGet.mock.calls.filter(([path]) => String(path).endsWith('/emails')).length;
+      const before = emailCalls();
+
+      state = 'provisioned';
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(emailCalls()).toBe(before + 1);
+      expect(comp.emails()[0].HweProvisionStatus).toBe('provisioned');
+
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(emailCalls()).toBe(before + 1);
+      fixture.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not start refreshing after the page is closed during a load', async () => {
+    vi.useFakeTimers();
+    try {
+      let release: () => void = () => undefined;
+      apiGet.mockImplementation((path: string) => {
+        if (path.endsWith('/emails')) {
+          return new Promise((resolve) => {
+            release = () =>
+              resolve({ data: { items: [{ ...mockEmail, HweProvisionStatus: 'pending' }] } });
+          });
+        }
+        if (path.endsWith('/databases')) return Promise.resolve({ data: mockDatabaseData });
+        if (path.endsWith('/dns')) return Promise.resolve({ data: { items: [mockDnsRecord] } });
+        return Promise.resolve({ data: { items: [mockHost] } });
+      });
+      const fixture = TestBed.createComponent(WebhostPageComponent);
+      const comp = fixture.componentInstance;
+      const load = comp.loadHostDetails(mockHost);
+      fixture.destroy();
+      release();
+      await load;
+      const calls = apiGet.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(apiGet.mock.calls.length).toBe(calls);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
