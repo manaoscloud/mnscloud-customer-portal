@@ -356,4 +356,33 @@ describe('WebhostPageComponent', () => {
       vi.useRealTimers();
     }
   });
+
+  it('does not start refreshing after the page is closed during a load', async () => {
+    vi.useFakeTimers();
+    try {
+      let release: () => void = () => undefined;
+      apiGet.mockImplementation((path: string) => {
+        if (path.endsWith('/emails')) {
+          return new Promise((resolve) => {
+            release = () =>
+              resolve({ data: { items: [{ ...mockEmail, HweProvisionStatus: 'pending' }] } });
+          });
+        }
+        if (path.endsWith('/databases')) return Promise.resolve({ data: mockDatabaseData });
+        if (path.endsWith('/dns')) return Promise.resolve({ data: { items: [mockDnsRecord] } });
+        return Promise.resolve({ data: { items: [mockHost] } });
+      });
+      const fixture = TestBed.createComponent(WebhostPageComponent);
+      const comp = fixture.componentInstance;
+      const load = comp.loadHostDetails(mockHost);
+      fixture.destroy();
+      release();
+      await load;
+      const calls = apiGet.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(apiGet.mock.calls.length).toBe(calls);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

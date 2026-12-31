@@ -838,6 +838,9 @@ export class WebhostPageComponent {
   private readonly transloco = inject(TranslocoService);
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
   private refreshRounds = 0;
+  private destroyed = false;
+  /** Only the newest detail load may write the lists or schedule the next refresh. */
+  private loadSequence = 0;
 
   readonly hosts = signal<WebhostHost[]>([]);
   readonly selectedHost = signal<WebhostHost | null>(null);
@@ -887,7 +890,10 @@ export class WebhostPageComponent {
   readonly retryDatabaseUserPassword = signal('');
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => this.stopRefresh());
+    inject(DestroyRef).onDestroy(() => {
+      this.destroyed = true;
+      this.stopRefresh();
+    });
     void this.loadHosts();
   }
 
@@ -930,10 +936,10 @@ export class WebhostPageComponent {
 
   private scheduleRefresh(host: WebhostHost): void {
     this.stopRefresh();
-    if (!this.hasInFlight() || this.refreshRounds >= REFRESH_MAX_ROUNDS) return;
+    if (this.destroyed || !this.hasInFlight() || this.refreshRounds >= REFRESH_MAX_ROUNDS) return;
     this.refreshTimer = setTimeout(() => {
       this.refreshTimer = null;
-      if (this.selectedHost()?.HwhUUID !== host.HwhUUID) return;
+      if (this.destroyed || this.selectedHost()?.HwhUUID !== host.HwhUUID) return;
       this.refreshRounds++;
       void this.loadHostDetails(host, true);
     }, REFRESH_INTERVAL_MS);
@@ -963,6 +969,9 @@ export class WebhostPageComponent {
 
   /** silent: automatic refresh, without the loading state. Any other load restarts the refresh. */
   async loadHostDetails(host: WebhostHost, silent = false): Promise<void> {
+    const sequence = ++this.loadSequence;
+    const current = () => sequence === this.loadSequence && !this.destroyed;
+    this.stopRefresh();
     if (!silent) {
       this.refreshRounds = 0;
       this.loadingSub.set(true);
@@ -972,7 +981,7 @@ export class WebhostPageComponent {
         const res = await this.api.get<ApiEnvelope<EmailsResponse>>(
           `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/emails`,
         );
-        this.emails.set(res.data?.items ?? []);
+        if (current()) this.emails.set(res.data?.items ?? []);
       } else {
         this.emails.set([]);
       }
@@ -981,7 +990,7 @@ export class WebhostPageComponent {
         const res = await this.api.get<ApiEnvelope<WebhostDatabaseData>>(
           `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/databases`,
         );
-        this.databases.set(res.data ?? { databases: [], users: [], grants: [] });
+        if (current()) this.databases.set(res.data ?? { databases: [], users: [], grants: [] });
       } else {
         this.databases.set(null);
       }
@@ -990,15 +999,17 @@ export class WebhostPageComponent {
         const res = await this.api.get<ApiEnvelope<DnsResponse>>(
           `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/dns`,
         );
-        this.dnsRecords.set(res.data?.items ?? []);
+        if (current()) this.dnsRecords.set(res.data?.items ?? []);
       } else {
         this.dnsRecords.set([]);
       }
     } catch {
       // Sub-resource failure does not fail the whole page
     } finally {
-      this.loadingSub.set(false);
-      this.scheduleRefresh(host);
+      if (current()) {
+        this.loadingSub.set(false);
+        this.scheduleRefresh(host);
+      }
     }
   }
 
