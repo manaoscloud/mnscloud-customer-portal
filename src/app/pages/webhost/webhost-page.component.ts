@@ -1,13 +1,21 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MatCardModule } from '@angular/material/card';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
 import { MatTabsModule } from '@angular/material/tabs';
-import { TranslocoPipe } from '@jsverse/transloco';
+import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { ApiService } from '../../services/api.service';
 import type { ApiEnvelope } from '../../models/session.model';
+
+export type WebhostFailureReason =
+  | 'password_rejected'
+  | 'already_exists'
+  | 'limit_reached'
+  | 'invalid_input'
+  | 'server_unavailable'
+  | 'unknown';
 
 export type WebhostHost = {
   HwhUUID: string;
@@ -39,6 +47,7 @@ export type WebhostEmail = {
   HweQuotaMb: number | null;
   HweStatus: string;
   HweProvisionStatus: string;
+  ProvisionReason?: WebhostFailureReason;
   CreatedAt: string;
 };
 
@@ -47,6 +56,7 @@ export type WebhostDatabase = {
   HwdName: string;
   HwdStatus: string;
   HwdProvisionStatus: string;
+  ProvisionReason?: WebhostFailureReason;
   CreatedAt: string;
 };
 
@@ -55,6 +65,7 @@ export type WebhostDatabaseUser = {
   HduName: string;
   HduStatus: string;
   HduProvisionStatus: string;
+  ProvisionReason?: WebhostFailureReason;
   CreatedAt: string;
 };
 
@@ -67,6 +78,7 @@ export type WebhostDatabaseGrant = {
   Privileges: string[];
   HdgStatus: string;
   HdgProvisionStatus: string;
+  ProvisionReason?: WebhostFailureReason;
 };
 
 export type WebhostDatabaseData = {
@@ -87,6 +99,7 @@ export type WebhostDnsRecord = {
   HwzManaged: number;
   HwzStatus: string;
   HwzProvisionStatus: string;
+  ProvisionReason?: WebhostFailureReason;
   CreatedAt: string;
 };
 
@@ -101,6 +114,10 @@ type EmailsResponse = {
 type DnsResponse = {
   items: WebhostDnsRecord[];
 };
+
+/** While an operation is in flight the lists refresh by themselves, for at most this long. */
+const REFRESH_INTERVAL_MS = 5000;
+const REFRESH_MAX_ROUNDS = 36;
 
 @Component({
   selector: 'mcp-webhost-page',
@@ -157,9 +174,7 @@ type DnsResponse = {
                 </div>
               </div>
               <div class="host-status">
-                <span class="badge" [class.badge-active]="host.HwhStatus === 'active'">
-                  {{ host.HwhStatus === 'active' ? ('webhost.status.active' | transloco) : host.HwhStatus }}
-                </span>
+                <span class="badge" [class.badge-active]="stateKey(host.HwhStatus, host.HwhProvisionStatus) === 'webhost.state.active'" [class.badge-pending]="isInFlight(host.HwhProvisionStatus)" [class.badge-failed]="host.HwhProvisionStatus === 'failed'">{{ stateKey(host.HwhStatus, host.HwhProvisionStatus) | transloco }}</span>
               </div>
             </article>
           }
@@ -254,13 +269,19 @@ type DnsResponse = {
                               <mat-icon class="resource-icon">mail</mat-icon>
                               <div>
                                 <strong>{{ mail.Email }}</strong>
-                                <small>Quota: {{ mail.HweQuotaMb ? mail.HweQuotaMb + ' MB' : ('webhost.quotaUnlimited' | transloco) }}</small>
+                                <small>{{ 'webhost.emails.quotaLabel' | transloco }}: {{ mail.HweQuotaMb ? mail.HweQuotaMb + ' MB' : ('webhost.quotaUnlimited' | transloco) }}</small>
+                                @if (mail.HweProvisionStatus === 'failed') {
+                                  <small class="failure-reason">{{ reasonKey(mail.ProvisionReason) | transloco }}</small>
+                                }
                               </div>
                             </div>
                             <div class="resource-actions">
-                              <span class="badge" [class.badge-active]="mail.HweStatus === 'active'">
-                                {{ mail.HweStatus === 'active' ? ('webhost.status.active' | transloco) : mail.HweStatus }}
-                              </span>
+                              <span class="badge" [class.badge-active]="stateKey(mail.HweStatus, mail.HweProvisionStatus) === 'webhost.state.active'" [class.badge-pending]="isInFlight(mail.HweProvisionStatus)" [class.badge-failed]="mail.HweProvisionStatus === 'failed'">{{ stateKey(mail.HweStatus, mail.HweProvisionStatus) | transloco }}</span>
+                              @if (mail.HweProvisionStatus === 'failed') {
+                                <button mat-stroked-button (click)="openPasswordModal(mail)">
+                                  <mat-icon>refresh</mat-icon> {{ 'webhost.retry.button' | transloco }}
+                                </button>
+                              }
                               <button mat-icon-button (click)="openQuotaModal(mail)" [title]="'webhost.emails.updateQuota' | transloco">
                                 <mat-icon>data_usage</mat-icon>
                               </button>
@@ -296,6 +317,9 @@ type DnsResponse = {
                                 <div class="form-group">
                                   <label>{{ 'webhost.emails.newPassword' | transloco }}</label>
                                   <input type="password" [(ngModel)]="resetPasswordValue" />
+                                  @if (mail.HweProvisionStatus === 'failed') {
+                                    <small>{{ 'webhost.retry.mailboxHint' | transloco }}</small>
+                                  }
                                 </div>
                               </div>
                               <div class="form-actions">
@@ -350,10 +374,20 @@ type DnsResponse = {
                           <div class="card resource-item">
                             <div class="resource-main">
                               <mat-icon class="resource-icon">storage</mat-icon>
-                              <strong>{{ db.HwdName }}</strong>
+                              <div>
+                                <strong>{{ db.HwdName }}</strong>
+                                @if (db.HwdProvisionStatus === 'failed') {
+                                  <small class="failure-reason">{{ reasonKey(db.ProvisionReason) | transloco }}</small>
+                                }
+                              </div>
                             </div>
                             <div class="resource-actions">
-                              <span class="badge" [class.badge-active]="db.HwdStatus === 'active'">{{ db.HwdStatus }}</span>
+                              <span class="badge" [class.badge-active]="stateKey(db.HwdStatus, db.HwdProvisionStatus) === 'webhost.state.active'" [class.badge-pending]="isInFlight(db.HwdProvisionStatus)" [class.badge-failed]="db.HwdProvisionStatus === 'failed'">{{ stateKey(db.HwdStatus, db.HwdProvisionStatus) | transloco }}</span>
+                              @if (db.HwdProvisionStatus === 'failed') {
+                                <button mat-stroked-button [disabled]="actionLoading()" (click)="retryResource(current, 'databases', db.HwdUUID)">
+                                  <mat-icon>refresh</mat-icon> {{ 'webhost.retry.button' | transloco }}
+                                </button>
+                              }
                               <button mat-icon-button color="warn" (click)="deleteDatabase(current, db)" [title]="'webhost.databases.delete' | transloco">
                                 <mat-icon>delete</mat-icon>
                               </button>
@@ -398,15 +432,42 @@ type DnsResponse = {
                           <div class="card resource-item">
                             <div class="resource-main">
                               <mat-icon class="resource-icon">person</mat-icon>
-                              <strong>{{ user.HduName }}</strong>
+                              <div>
+                                <strong>{{ user.HduName }}</strong>
+                                @if (user.HduProvisionStatus === 'failed') {
+                                  <small class="failure-reason">{{ reasonKey(user.ProvisionReason) | transloco }}</small>
+                                }
+                              </div>
                             </div>
                             <div class="resource-actions">
-                              <span class="badge" [class.badge-active]="user.HduStatus === 'active'">{{ user.HduStatus }}</span>
+                              <span class="badge" [class.badge-active]="stateKey(user.HduStatus, user.HduProvisionStatus) === 'webhost.state.active'" [class.badge-pending]="isInFlight(user.HduProvisionStatus)" [class.badge-failed]="user.HduProvisionStatus === 'failed'">{{ stateKey(user.HduStatus, user.HduProvisionStatus) | transloco }}</span>
+                              @if (user.HduProvisionStatus === 'failed') {
+                                <button mat-stroked-button (click)="openRetryDatabaseUser(user)">
+                                  <mat-icon>refresh</mat-icon> {{ 'webhost.retry.button' | transloco }}
+                                </button>
+                              }
                               <button mat-icon-button color="warn" (click)="deleteDatabaseUser(current, user)" [title]="'webhost.databases.delete' | transloco">
                                 <mat-icon>delete</mat-icon>
                               </button>
                             </div>
                           </div>
+                          @if (retryingDatabaseUserUUID() === user.HduUUID) {
+                            <div class="card inline-form edit-subcard">
+                              <div class="form-row">
+                                <div class="form-group">
+                                  <label>{{ 'webhost.emails.newPassword' | transloco }}</label>
+                                  <input type="password" [(ngModel)]="retryDatabaseUserPassword" />
+                                  <small>{{ 'webhost.retry.databaseUserHint' | transloco }}</small>
+                                </div>
+                              </div>
+                              <div class="form-actions">
+                                <button mat-flat-button color="primary" [disabled]="actionLoading() || retryDatabaseUserPassword().trim().length < 12" (click)="retryDatabaseUser(current, user.HduUUID)">
+                                  {{ 'webhost.retry.button' | transloco }}
+                                </button>
+                                <button mat-button (click)="retryingDatabaseUserUUID.set(null)">{{ 'webhost.emails.cancel' | transloco }}</button>
+                              </div>
+                            </div>
+                          }
                         }
                       </div>
 
@@ -460,11 +521,19 @@ type DnsResponse = {
                                 <mat-icon class="resource-icon">lock_open</mat-icon>
                                 <div>
                                   <strong>{{ grant.DatabaseName }} &larr; {{ grant.UserName }}</strong>
-                                  <small>Privileges: ALL</small>
+                                  <small>{{ 'webhost.databases.allPrivileges' | transloco }}</small>
+                                  @if (grant.HdgProvisionStatus === 'failed') {
+                                  <small class="failure-reason">{{ reasonKey(grant.ProvisionReason) | transloco }}</small>
+                                }
                                 </div>
                               </div>
                               <div class="resource-actions">
-                                <span class="badge" [class.badge-active]="grant.HdgStatus === 'active'">{{ grant.HdgStatus }}</span>
+                                <span class="badge" [class.badge-active]="stateKey(grant.HdgStatus, grant.HdgProvisionStatus) === 'webhost.state.active'" [class.badge-pending]="isInFlight(grant.HdgProvisionStatus)" [class.badge-failed]="grant.HdgProvisionStatus === 'failed'">{{ stateKey(grant.HdgStatus, grant.HdgProvisionStatus) | transloco }}</span>
+                                @if (grant.HdgProvisionStatus === 'failed') {
+                                  <button mat-stroked-button [disabled]="actionLoading()" (click)="retryResource(current, 'database-grants', grant.HdgUUID)">
+                                    <mat-icon>refresh</mat-icon> {{ 'webhost.retry.button' | transloco }}
+                                  </button>
+                                }
                                 <button mat-icon-button color="warn" (click)="deleteDatabaseGrant(current, grant)" [title]="'webhost.databases.delete' | transloco">
                                   <mat-icon>delete</mat-icon>
                                 </button>
@@ -543,11 +612,19 @@ type DnsResponse = {
                               <div>
                                 <strong>{{ rec.HwzName }}</strong>
                                 <small>{{ rec.HwzValue }} (TTL: {{ rec.HwzTtl }})</small>
+                                @if (rec.HwzProvisionStatus === 'failed') {
+                                  <small class="failure-reason">{{ reasonKey(rec.ProvisionReason) | transloco }}</small>
+                                }
                               </div>
                             </div>
                             <div class="resource-actions">
-                              <span class="badge" [class.badge-active]="rec.HwzStatus === 'active'">{{ rec.HwzStatus }}</span>
-                              @if (!rec.HwzManaged) {
+                              <span class="badge" [class.badge-active]="stateKey(rec.HwzStatus, rec.HwzProvisionStatus) === 'webhost.state.active'" [class.badge-pending]="isInFlight(rec.HwzProvisionStatus)" [class.badge-failed]="rec.HwzProvisionStatus === 'failed'">{{ stateKey(rec.HwzStatus, rec.HwzProvisionStatus) | transloco }}</span>
+                              @if (rec.HwzManaged && rec.HwzProvisionStatus === 'failed') {
+                                <button mat-stroked-button [disabled]="actionLoading()" (click)="retryResource(current, 'dns', rec.HwzUUID)">
+                                  <mat-icon>refresh</mat-icon> {{ 'webhost.retry.button' | transloco }}
+                                </button>
+                              }
+                              @if (rec.HwzManaged) {
                                 <button mat-icon-button color="warn" (click)="deleteDnsRecord(current, rec)" [title]="'webhost.dns.delete' | transloco">
                                   <mat-icon>delete</mat-icon>
                                 </button>
@@ -628,6 +705,9 @@ type DnsResponse = {
       color: var(--mat-sys-on-surface-variant, #666);
     }
     .badge.badge-active { background: #e8f5e9; color: #2e7d32; }
+    .badge.badge-pending { background: #fff8e1; color: #8d6e00; }
+    .badge.badge-failed { background: #ffebee; color: #c62828; }
+    .failure-reason { display: block; color: #c62828; }
     .host-details { margin-top: 16px; }
     .tab-content { padding: 24px 0; }
     .tab-actions-bar { margin-bottom: 16px; }
@@ -755,6 +835,9 @@ type DnsResponse = {
 })
 export class WebhostPageComponent {
   private readonly api = inject(ApiService);
+  private readonly transloco = inject(TranslocoService);
+  private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private refreshRounds = 0;
 
   readonly hosts = signal<WebhostHost[]>([]);
   readonly selectedHost = signal<WebhostHost | null>(null);
@@ -799,8 +882,61 @@ export class WebhostPageComponent {
   readonly dnsTtl = signal<number>(3600);
   readonly dnsPriority = signal<number | null>(null);
 
+  // Retry of a failed database user (a new password is required)
+  readonly retryingDatabaseUserUUID = signal<string | null>(null);
+  readonly retryDatabaseUserPassword = signal('');
+
   constructor() {
+    inject(DestroyRef).onDestroy(() => this.stopRefresh());
     void this.loadHosts();
+  }
+
+  t(key: string): string {
+    return this.transloco.translate(key);
+  }
+
+  /** Translation key of the state shown to the customer: the operation first, then the record. */
+  stateKey(status: string | null | undefined, provision: string | null | undefined): string {
+    if (provision === 'pending' || provision === 'provisioning' || provision === 'failed') {
+      return `webhost.state.${provision}`;
+    }
+    return status === 'active' ? 'webhost.state.active' : 'webhost.state.inactive';
+  }
+
+  isInFlight(provision: string | null | undefined): boolean {
+    return provision === 'pending' || provision === 'provisioning';
+  }
+
+  reasonKey(reason: WebhostFailureReason | null | undefined): string {
+    return `webhost.reason.${reason ?? 'unknown'}`;
+  }
+
+  private hasInFlight(): boolean {
+    const db = this.databases();
+    const states = [
+      ...this.emails().map((m) => m.HweProvisionStatus),
+      ...(db?.databases ?? []).map((d) => d.HwdProvisionStatus),
+      ...(db?.users ?? []).map((u) => u.HduProvisionStatus),
+      ...(db?.grants ?? []).map((g) => g.HdgProvisionStatus),
+      ...this.dnsRecords().map((r) => r.HwzProvisionStatus),
+    ];
+    return states.some((state) => this.isInFlight(state));
+  }
+
+  private stopRefresh(): void {
+    if (this.refreshTimer) clearTimeout(this.refreshTimer);
+    this.refreshTimer = null;
+  }
+
+  private scheduleRefresh(host: WebhostHost): void {
+    this.stopRefresh();
+    if (!this.hasInFlight() || this.refreshRounds >= REFRESH_MAX_ROUNDS) return;
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = null;
+      if (this.selectedHost()?.HwhUUID !== host.HwhUUID) return;
+      this.refreshRounds++;
+      void this.loadHostDetails(host, true);
+    }, REFRESH_INTERVAL_MS);
   }
 
   async loadHosts(): Promise<void> {
@@ -825,8 +961,12 @@ export class WebhostPageComponent {
     return this.loadHostDetails(host);
   }
 
-  async loadHostDetails(host: WebhostHost): Promise<void> {
-    this.loadingSub.set(true);
+  /** silent: automatic refresh, without the loading state. Any other load restarts the refresh. */
+  async loadHostDetails(host: WebhostHost, silent = false): Promise<void> {
+    if (!silent) {
+      this.refreshRounds = 0;
+      this.loadingSub.set(true);
+    }
     try {
       if (host.CanEmails) {
         const res = await this.api.get<ApiEnvelope<EmailsResponse>>(
@@ -858,6 +998,56 @@ export class WebhostPageComponent {
       // Sub-resource failure does not fail the whole page
     } finally {
       this.loadingSub.set(false);
+      this.scheduleRefresh(host);
+    }
+  }
+
+  // --- Retry of failed operations ---
+  async retryResource(
+    host: WebhostHost,
+    kind: 'databases' | 'database-grants' | 'dns',
+    uuid: string,
+  ): Promise<void> {
+    await this.runRetry(host, kind, uuid, {});
+  }
+
+  openRetryDatabaseUser(user: WebhostDatabaseUser): void {
+    this.retryingDatabaseUserUUID.set(user.HduUUID);
+    this.retryDatabaseUserPassword.set('');
+  }
+
+  async retryDatabaseUser(host: WebhostHost, uuid: string): Promise<void> {
+    const password = this.retryDatabaseUserPassword().trim();
+    if (password.length < 12) return;
+    if (await this.runRetry(host, 'database-users', uuid, { password })) {
+      this.retryingDatabaseUserUUID.set(null);
+      this.retryDatabaseUserPassword.set('');
+    }
+  }
+
+  private async runRetry(
+    host: WebhostHost,
+    kind: 'databases' | 'database-users' | 'database-grants' | 'dns',
+    uuid: string,
+    body: Record<string, string>,
+  ): Promise<boolean> {
+    this.actionLoading.set(true);
+    this.actionStatus.set(null);
+    try {
+      await this.api.post(
+        `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/${kind}/${encodeURIComponent(uuid)}/retry`,
+        body,
+      );
+      this.actionStatus.set('success');
+      this.actionMessage.set(this.t('webhost.msg.retryQueued'));
+      await this.loadHostDetails(host);
+      return true;
+    } catch {
+      this.actionStatus.set('error');
+      this.actionMessage.set(this.t('webhost.msg.retryFailed'));
+      return false;
+    } finally {
+      this.actionLoading.set(false);
     }
   }
 
@@ -883,14 +1073,14 @@ export class WebhostPageComponent {
         },
       );
       this.actionStatus.set('success');
-      this.actionMessage.set('Conta de e-mail criada com sucesso.');
+      this.actionMessage.set(this.t('webhost.msg.queued'));
       this.showCreateEmail.set(false);
       this.emailLocalPart.set('');
       this.emailPassword.set('');
       await this.loadHostDetails(host);
-    } catch (err) {
+    } catch {
       this.actionStatus.set('error');
-      this.actionMessage.set(err instanceof Error ? err.message : 'Falha ao criar conta de e-mail.');
+      this.actionMessage.set(this.t('webhost.msg.emailCreateFailed'));
     } finally {
       this.actionLoading.set(false);
     }
@@ -914,12 +1104,12 @@ export class WebhostPageComponent {
         { quotaMb: this.editQuotaValue() },
       );
       this.actionStatus.set('success');
-      this.actionMessage.set('Cota de e-mail atualizada.');
+      this.actionMessage.set(this.t('webhost.msg.queued'));
       this.editingQuotaEmailUUID.set(null);
       await this.loadHostDetails(host);
-    } catch (err) {
+    } catch {
       this.actionStatus.set('error');
-      this.actionMessage.set(err instanceof Error ? err.message : 'Falha ao atualizar cota.');
+      this.actionMessage.set(this.t('webhost.msg.emailQuotaFailed'));
     } finally {
       this.actionLoading.set(false);
     }
@@ -941,18 +1131,18 @@ export class WebhostPageComponent {
     this.actionLoading.set(true);
     this.actionStatus.set(null);
     try {
-      await this.api.put(
-        `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/emails/${encodeURIComponent(emailUUID)}/password`,
+      await this.api.post(
+        `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/emails/${encodeURIComponent(emailUUID)}/reset-password`,
         { password: pwd },
       );
       this.actionStatus.set('success');
-      this.actionMessage.set('Senha de e-mail redefinida com sucesso.');
+      this.actionMessage.set(this.t('webhost.msg.queued'));
       this.resettingPasswordEmailUUID.set(null);
       // A mailbox not yet on the server is provisioned with this password: show its new state.
       await this.loadHostDetails(host);
-    } catch (err) {
+    } catch {
       this.actionStatus.set('error');
-      this.actionMessage.set(err instanceof Error ? err.message : 'Falha ao redefinir senha.');
+      this.actionMessage.set(this.t('webhost.msg.emailPasswordFailed'));
     } finally {
       this.actionLoading.set(false);
     }
@@ -966,11 +1156,11 @@ export class WebhostPageComponent {
         `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/emails/${encodeURIComponent(mail.HweUUID)}`,
       );
       this.actionStatus.set('success');
-      this.actionMessage.set('Conta de e-mail removida.');
+      this.actionMessage.set(this.t('webhost.msg.removed'));
       await this.loadHostDetails(host);
-    } catch (err) {
+    } catch {
       this.actionStatus.set('error');
-      this.actionMessage.set(err instanceof Error ? err.message : 'Falha ao remover e-mail.');
+      this.actionMessage.set(this.t('webhost.msg.emailDeleteFailed'));
     } finally {
       this.actionLoading.set(false);
     }
@@ -993,13 +1183,13 @@ export class WebhostPageComponent {
         { name },
       );
       this.actionStatus.set('success');
-      this.actionMessage.set('Banco de dados criado com sucesso.');
+      this.actionMessage.set(this.t('webhost.msg.queued'));
       this.showCreateDb.set(false);
       this.dbName.set('');
       await this.loadHostDetails(host);
-    } catch (err) {
+    } catch {
       this.actionStatus.set('error');
-      this.actionMessage.set(err instanceof Error ? err.message : 'Falha ao criar banco de dados.');
+      this.actionMessage.set(this.t('webhost.msg.databaseCreateFailed'));
     } finally {
       this.actionLoading.set(false);
     }
@@ -1013,11 +1203,11 @@ export class WebhostPageComponent {
         `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/databases/${encodeURIComponent(db.HwdUUID)}`,
       );
       this.actionStatus.set('success');
-      this.actionMessage.set('Banco de dados removido.');
+      this.actionMessage.set(this.t('webhost.msg.removalQueued'));
       await this.loadHostDetails(host);
-    } catch (err) {
+    } catch {
       this.actionStatus.set('error');
-      this.actionMessage.set(err instanceof Error ? err.message : 'Falha ao remover banco de dados.');
+      this.actionMessage.set(this.t('webhost.msg.databaseDeleteFailed'));
     } finally {
       this.actionLoading.set(false);
     }
@@ -1036,21 +1226,21 @@ export class WebhostPageComponent {
     this.actionStatus.set(null);
     try {
       await this.api.post(
-        `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/databases/users`,
+        `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/database-users`,
         {
           username,
           password,
         },
       );
       this.actionStatus.set('success');
-      this.actionMessage.set('Usuário de banco de dados criado.');
+      this.actionMessage.set(this.t('webhost.msg.queued'));
       this.showCreateUser.set(false);
       this.dbUsername.set('');
       this.dbUserPassword.set('');
       await this.loadHostDetails(host);
-    } catch (err) {
+    } catch {
       this.actionStatus.set('error');
-      this.actionMessage.set(err instanceof Error ? err.message : 'Falha ao criar usuário.');
+      this.actionMessage.set(this.t('webhost.msg.databaseUserCreateFailed'));
     } finally {
       this.actionLoading.set(false);
     }
@@ -1061,14 +1251,14 @@ export class WebhostPageComponent {
     this.actionStatus.set(null);
     try {
       await this.api.delete(
-        `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/databases/users/${encodeURIComponent(user.HduUUID)}`,
+        `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/database-users/${encodeURIComponent(user.HduUUID)}`,
       );
       this.actionStatus.set('success');
-      this.actionMessage.set('Usuário de banco de dados removido.');
+      this.actionMessage.set(this.t('webhost.msg.removalQueued'));
       await this.loadHostDetails(host);
-    } catch (err) {
+    } catch {
       this.actionStatus.set('error');
-      this.actionMessage.set(err instanceof Error ? err.message : 'Falha ao remover usuário.');
+      this.actionMessage.set(this.t('webhost.msg.databaseUserDeleteFailed'));
     } finally {
       this.actionLoading.set(false);
     }
@@ -1087,18 +1277,18 @@ export class WebhostPageComponent {
     this.actionStatus.set(null);
     try {
       await this.api.post(
-        `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/databases/grants`,
+        `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/database-grants`,
         { databaseUUID, userUUID },
       );
       this.actionStatus.set('success');
-      this.actionMessage.set('Acesso concedido com sucesso.');
+      this.actionMessage.set(this.t('webhost.msg.queued'));
       this.showCreateGrant.set(false);
       this.grantDbUUID.set('');
       this.grantUserUUID.set('');
       await this.loadHostDetails(host);
-    } catch (err) {
+    } catch {
       this.actionStatus.set('error');
-      this.actionMessage.set(err instanceof Error ? err.message : 'Falha ao conceder acesso ao banco.');
+      this.actionMessage.set(this.t('webhost.msg.grantCreateFailed'));
     } finally {
       this.actionLoading.set(false);
     }
@@ -1109,14 +1299,14 @@ export class WebhostPageComponent {
     this.actionStatus.set(null);
     try {
       await this.api.delete(
-        `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/databases/grants/${encodeURIComponent(grant.HdgUUID)}`,
+        `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/database-grants/${encodeURIComponent(grant.HdgUUID)}`,
       );
       this.actionStatus.set('success');
-      this.actionMessage.set('Acesso ao banco revogado.');
+      this.actionMessage.set(this.t('webhost.msg.removalQueued'));
       await this.loadHostDetails(host);
-    } catch (err) {
+    } catch {
       this.actionStatus.set('error');
-      this.actionMessage.set(err instanceof Error ? err.message : 'Falha ao revogar acesso ao banco.');
+      this.actionMessage.set(this.t('webhost.msg.grantDeleteFailed'));
     } finally {
       this.actionLoading.set(false);
     }
@@ -1146,14 +1336,14 @@ export class WebhostPageComponent {
         },
       );
       this.actionStatus.set('success');
-      this.actionMessage.set('Registro DNS criado com sucesso.');
+      this.actionMessage.set(this.t('webhost.msg.queued'));
       this.showCreateDns.set(false);
       this.dnsName.set('');
       this.dnsValue.set('');
       await this.loadHostDetails(host);
-    } catch (err) {
+    } catch {
       this.actionStatus.set('error');
-      this.actionMessage.set(err instanceof Error ? err.message : 'Falha ao criar registro DNS.');
+      this.actionMessage.set(this.t('webhost.msg.dnsCreateFailed'));
     } finally {
       this.actionLoading.set(false);
     }
@@ -1167,11 +1357,11 @@ export class WebhostPageComponent {
         `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/dns/${encodeURIComponent(rec.HwzUUID)}`,
       );
       this.actionStatus.set('success');
-      this.actionMessage.set('Registro DNS removido.');
+      this.actionMessage.set(this.t('webhost.msg.removalQueued'));
       await this.loadHostDetails(host);
-    } catch (err) {
+    } catch {
       this.actionStatus.set('error');
-      this.actionMessage.set(err instanceof Error ? err.message : 'Falha ao remover registro DNS.');
+      this.actionMessage.set(this.t('webhost.msg.dnsDeleteFailed'));
     } finally {
       this.actionLoading.set(false);
     }
