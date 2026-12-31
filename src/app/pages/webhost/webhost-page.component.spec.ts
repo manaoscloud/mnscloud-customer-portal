@@ -92,8 +92,37 @@ describe('WebhostPageComponent', () => {
     CreatedAt: '2026-11-06T00:00:00Z',
   };
 
+  const mockConnectionProfile = {
+    hostUuid: 'hwh-1',
+    domain: 'acme.com',
+    mode: 'server' as const,
+    aliasStatus: 'disabled' as const,
+    serviceDomain: null,
+    username: null,
+    incoming: {
+      imap: { host: 'mail.acme.com', port: 993, security: 'ssl' },
+      pop3: { host: 'mail.acme.com', port: 995, security: 'ssl' },
+    },
+    outgoing: {
+      smtp: { host: 'mail.acme.com', port: 465, security: 'ssl' },
+      smtpFallback: { host: 'mail.acme.com', port: 587, security: 'starttls' },
+      auth: 'same-as-incoming',
+    },
+    webmailUrl: 'https://mail.acme.com:2096',
+    site: { domain: 'acme.com', temporaryUrl: null },
+    files: { protocol: null, host: null, port: null, available: false },
+    limits: { mailboxQuotaMb: null, maxMailboxes: 10 },
+  };
+
   beforeEach(() => {
     apiGet = vi.fn().mockImplementation((path: string) => {
+      if (path.includes('/connection-profile')) {
+        return Promise.resolve({
+          data: path.includes('?mailbox=contact')
+            ? { ...mockConnectionProfile, username: 'contact@acme.com' }
+            : mockConnectionProfile,
+        });
+      }
       if (path.includes('customer-portal/webhost/hosts/') && path.includes('/emails')) {
         return Promise.resolve({ data: { items: [mockEmail] } });
       }
@@ -143,6 +172,47 @@ describe('WebhostPageComponent', () => {
     expect(comp.emails().length).toBe(1);
     expect(comp.databases()?.databases.length).toBe(1);
     expect(comp.dnsRecords().length).toBe(1);
+  });
+
+  it('sends only the mailbox local part and renders the full address', async () => {
+    const fixture = TestBed.createComponent(WebhostPageComponent);
+    fixture.detectChanges();
+    const comp = fixture.componentInstance;
+    await comp.loadHosts();
+    await comp.loadConnectionProfile(mockHost, 'contact@acme.com');
+    expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('/connection-profile?mailbox=contact'));
+    expect(comp.connectionProfile()?.username).toBe('contact@acme.com');
+  });
+
+  it('resets the cached profile when the selected host changes', async () => {
+    const fixture = TestBed.createComponent(WebhostPageComponent);
+    fixture.detectChanges();
+    const comp = fixture.componentInstance;
+    await comp.loadHosts();
+    await comp.loadConnectionProfile(mockHost);
+    expect(comp.connectionProfile()).toEqual(mockConnectionProfile);
+    await comp.selectHost({ ...mockHost, HwhUUID: 'hwh-2', Domain: 'other.example' });
+    expect(comp.connectionProfile()).toBeNull();
+    expect(comp.profileVisible()).toBe(false);
+  });
+
+  it('renders the configure tab with translated null-host placeholder, guides, Gmail notice, and copy values', async () => {
+    const fixture = TestBed.createComponent(WebhostPageComponent);
+    fixture.detectChanges();
+    const comp = fixture.componentInstance;
+    await comp.loadHosts();
+    await comp.loadConnectionProfile(mockHost);
+    comp.selectedTabIndex.set(1);
+    fixture.detectChanges();
+
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('mail.acme.com:993 (SSL)');
+    expect(text).toContain(en['webhost.connection.gmail.title']);
+    expect(text).toContain(en['webhost.connection.guide.outlookClassic.title']);
+    expect(comp.displayHost(null)).toBe('webhost.connection.notConfigured');
+    expect(comp.connectionValue({ host: 'mail.acme.com', port: 993, security: 'ssl' })).toBe(
+      'mail.acme.com:993 (SSL)',
+    );
   });
 
   it('creates email account via API post', async () => {
