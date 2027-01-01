@@ -2829,5 +2829,18 @@
   "webhost.msg.grantCreateFailed": "No se pudo conceder el acceso a la base de datos.",
   "webhost.msg.grantDeleteFailed": "No se pudo revocar el acceso a la base de datos.",
   "webhost.msg.dnsCreateFailed": "No se pudo crear el registro DNS.",
-  "webhost.msg.dnsDeleteFailed": "No se pudo eliminar el registro DNS."
+  "webhost.msg.dnsDeleteFailed": "No se pudo eliminar el registro DNS.",
+  "help.eyebrow": "Centro de ayuda",
+  "help.backToInternet": "Volver a Internet",
+  "help.loading": "Cargando artículo de ayuda...",
+  "help.notFound": "Artículo de ayuda no encontrado para este idioma.",
+  "help.unavailable": "Este contenido de ayuda no está disponible para su cuenta.",
+  "help.error": "No se pudo cargar el artículo de ayuda. Inténtalo de nuevo en unos momentos.",
+  "internet.helpAction": "Ayuda",
+  "internet.helpTopic.internetStatus": "Estado y diagnóstico",
+  "internet.helpTopic.payInvoice": "Facturas y pago",
+  "internet.helpTopic.trustUnlock": "Desbloqueo de confianza",
+  "internet.helpTopic.temporarySuspension": "Suspensión temporal",
+  "internet.helpTopic.cancelSubscription": "Cancelación",
+  "internet.helpTopic.openSupportTicket": "Soporte y ticket"
 }

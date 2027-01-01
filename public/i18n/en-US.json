@@ -2829,5 +2829,18 @@
   "webhost.msg.grantCreateFailed": "The database access could not be granted.",
   "webhost.msg.grantDeleteFailed": "The database access could not be revoked.",
   "webhost.msg.dnsCreateFailed": "The DNS record could not be created.",
-  "webhost.msg.dnsDeleteFailed": "The DNS record could not be removed."
+  "webhost.msg.dnsDeleteFailed": "The DNS record could not be removed.",
+  "help.eyebrow": "Help center",
+  "help.backToInternet": "Back to Internet",
+  "help.loading": "Loading help article...",
+  "help.notFound": "Help article not found for this language.",
+  "help.unavailable": "This help content is unavailable for your account.",
+  "help.error": "Could not load the help article. Try again in a moment.",
+  "internet.helpAction": "Help",
+  "internet.helpTopic.internetStatus": "Status and diagnostics",
+  "internet.helpTopic.payInvoice": "Invoices and payment",
+  "internet.helpTopic.trustUnlock": "Trust unlock",
+  "internet.helpTopic.temporarySuspension": "Temporary suspension",
+  "internet.helpTopic.cancelSubscription": "Cancellation",
+  "internet.helpTopic.openSupportTicket": "Support and ticket"
 }

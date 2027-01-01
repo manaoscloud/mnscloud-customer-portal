@@ -84,6 +84,7 @@ import {
 } from './subscription-request-dialogs.component';
 import { UsageChartComponent } from './usage-chart.component';
 import { IspSignupWizardComponent } from './isp-signup-wizard.component';
+import { HelpLinkComponent } from '../help/help-link.component';
 import {
   SupportTicketDialogComponent,
   type SupportTicketDialogData,
@@ -149,6 +150,7 @@ type DiagnoseOutcomeView = {
     TranslocoPipe,
     UsageChartComponent,
     IspSignupWizardComponent,
+    HelpLinkComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -463,6 +465,13 @@ type DiagnoseOutcomeView = {
             }
 
             <div class="actions">
+              <mcp-help-link
+                slug="internet-status"
+                topicKey="internet.helpTopic.internetStatus"
+              />
+            </div>
+
+            <div class="actions">
               <button
                 matButton="filled"
                 color="primary"
@@ -564,6 +573,25 @@ type DiagnoseOutcomeView = {
                 <mat-icon>smart_toy</mat-icon>
                 {{ 'internet.talkToAssistantAction' | transloco }}
               </a>
+            </div>
+
+            <div class="actions" data-testid="contextual-help-bar">
+              <mcp-help-link
+                slug="trust-unlock"
+                topicKey="internet.helpTopic.trustUnlock"
+              />
+              <mcp-help-link
+                slug="temporary-suspension"
+                topicKey="internet.helpTopic.temporarySuspension"
+              />
+              <mcp-help-link
+                slug="cancel-subscription"
+                topicKey="internet.helpTopic.cancelSubscription"
+              />
+              <mcp-help-link
+                slug="open-support-ticket"
+                topicKey="internet.helpTopic.openSupportTicket"
+              />
             </div>
 
             @if (getSpeedTestState(sub.subscriptionUUID); as stState) {
@@ -864,25 +892,31 @@ type DiagnoseOutcomeView = {
             </section>
 
             <section class="invoices-section" [attr.data-invoices-for]="sub.subscriptionUUID">
-              <button
-                type="button"
-                class="invoices-toggle"
-                (click)="toggleInvoices(sub.subscriptionUUID)"
-                [attr.aria-expanded]="getInvoicesState(sub.subscriptionUUID).open"
-              >
-                <span class="invoices-toggle-title">
-                  <mat-icon>receipt_long</mat-icon>
-                  <span>{{ 'internet.invoicesTitle' | transloco }}</span>
-                  @if ((sub.overdueInvoices ?? 0) > 0) {
-                    <span class="badge danger">{{ sub.overdueInvoices }}</span>
-                  } @else if ((sub.openInvoices ?? 0) > 0) {
-                    <span class="badge warning">{{ sub.openInvoices }}</span>
-                  }
-                </span>
-                <mat-icon>
-                  {{ getInvoicesState(sub.subscriptionUUID).open ? 'expand_less' : 'expand_more' }}
-                </mat-icon>
-              </button>
+              <div class="invoices-header-row">
+                <button
+                  type="button"
+                  class="invoices-toggle"
+                  (click)="toggleInvoices(sub.subscriptionUUID)"
+                  [attr.aria-expanded]="getInvoicesState(sub.subscriptionUUID).open"
+                >
+                  <span class="invoices-toggle-title">
+                    <mat-icon>receipt_long</mat-icon>
+                    <span>{{ 'internet.invoicesTitle' | transloco }}</span>
+                    @if ((sub.overdueInvoices ?? 0) > 0) {
+                      <span class="badge danger">{{ sub.overdueInvoices }}</span>
+                    } @else if ((sub.openInvoices ?? 0) > 0) {
+                      <span class="badge warning">{{ sub.openInvoices }}</span>
+                    }
+                  </span>
+                  <mat-icon>
+                    {{ getInvoicesState(sub.subscriptionUUID).open ? 'expand_less' : 'expand_more' }}
+                  </mat-icon>
+                </button>
+                <mcp-help-link
+                  slug="pay-invoice"
+                  topicKey="internet.helpTopic.payInvoice"
+                />
+              </div>
 
               @if (getInvoicesState(sub.subscriptionUUID); as invState) {
                 @if (invState.open) {
@@ -1794,18 +1828,20 @@ type DiagnoseOutcomeView = {
       font-size: 13px;
       color: var(--muted);
     }
-    .actions {
+    .actions,
+    .invoices-header-row {
       display: flex;
       align-items: center;
       gap: 10px;
       flex-wrap: wrap;
     }
+    .invoices-header-row .invoices-toggle {
+      flex: 1 1 260px;
+      width: auto;
+    }
     .modal-backdrop {
       position: fixed;
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 0;
+      inset: 0;
       background: rgba(0, 0, 0, 0.45);
       display: flex;
       align-items: center;
@@ -1827,13 +1863,6 @@ type DiagnoseOutcomeView = {
       font-weight: 500;
     }
     .notes-input {
-      width: 100%;
-      box-sizing: border-box;
-      border: 1px solid var(--mat-sys-outline);
-      border-radius: 6px;
-      padding: 8px 12px;
-      font-family: inherit;
-      font-size: 14px;
       margin: 12px 0;
       resize: vertical;
     }
@@ -1866,6 +1895,7 @@ type DiagnoseOutcomeView = {
       margin-bottom: 4px;
       color: var(--mat-sys-on-surface);
     }
+    .notes-input,
     .plan-select,
     .field-input {
       width: 100%;

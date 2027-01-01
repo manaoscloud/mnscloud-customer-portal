@@ -2829,5 +2829,18 @@
   "webhost.msg.grantCreateFailed": "Não foi possível conceder o acesso ao banco.",
   "webhost.msg.grantDeleteFailed": "Não foi possível revogar o acesso ao banco.",
   "webhost.msg.dnsCreateFailed": "Não foi possível criar o registro DNS.",
-  "webhost.msg.dnsDeleteFailed": "Não foi possível remover o registro DNS."
+  "webhost.msg.dnsDeleteFailed": "Não foi possível remover o registro DNS.",
+  "help.eyebrow": "Central de ajuda",
+  "help.backToInternet": "Voltar para Internet",
+  "help.loading": "Carregando artigo de ajuda...",
+  "help.notFound": "Artigo de ajuda não encontrado para este idioma.",
+  "help.unavailable": "Este conteúdo de ajuda não está disponível para sua conta.",
+  "help.error": "Não foi possível carregar o artigo de ajuda. Tente novamente em instantes.",
+  "internet.helpAction": "Ajuda",
+  "internet.helpTopic.internetStatus": "Status e diagnóstico",
+  "internet.helpTopic.payInvoice": "Faturas e pagamento",
+  "internet.helpTopic.trustUnlock": "Desbloqueio de confiança",
+  "internet.helpTopic.temporarySuspension": "Suspensão temporária",
+  "internet.helpTopic.cancelSubscription": "Cancelamento",
+  "internet.helpTopic.openSupportTicket": "Suporte e chamado"
 }
