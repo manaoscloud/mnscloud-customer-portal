@@ -138,6 +138,11 @@ export const routes: Routes = [
           ),
       },
       {
+        path: 'help/:slug',
+        loadComponent: () =>
+          import('./pages/help/help-page.component').then((m) => m.HelpPageComponent),
+      },
+      {
         path: 'storage',
         loadComponent: () =>
           import('./pages/storage/storage-page.component').then((m) => m.StoragePageComponent),

@@ -2046,4 +2046,27 @@ describe('InternetPageComponent', () => {
       expect(errText).not.toContain('raw sql error detail');
     });
   });
+
+  it('renders all six contextual help links with their expected slugs', async () => {
+    const fixture = TestBed.createComponent(InternetPageComponent);
+    await fixture.componentInstance.load();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const expectedSlugs = [
+      'internet-status',
+      'pay-invoice',
+      'trust-unlock',
+      'temporary-suspension',
+      'cancel-subscription',
+      'open-support-ticket',
+    ];
+
+    for (const slug of expectedSlugs) {
+      const link = el.querySelector(`[data-testid="help-link-${slug}"]`) as HTMLAnchorElement | null;
+      expect(link).not.toBeNull();
+      expect(link?.getAttribute('href')).toBe(`/help/${slug}`);
+      expect(link?.textContent).toContain(en['internet.helpAction']);
+    }
+  });
 });
