@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { TranslocoTestingModule } from '@jsverse/transloco';
 import en from '../../../../public/i18n/en-US.json';
-import { ApiService } from '../../services/api.service';
+import { ApiError, ApiService } from '../../services/api.service';
 import { WebhostPageComponent } from './webhost-page.component';
 
 describe('WebhostPageComponent', () => {
@@ -92,6 +92,28 @@ describe('WebhostPageComponent', () => {
     CreatedAt: '2026-11-06T00:00:00Z',
   };
 
+  const mockDnsSetup = {
+    mode: 'M1' as const,
+    partialScope: null,
+    modesAvailable: ['M1', 'M2', 'M3'] as const,
+    detection: {
+      status: 'detected' as const,
+      providerKey: 'cloudflare',
+      nameservers: ['ns.example.net'],
+      soaMname: 'ns.example.net',
+      domainConnect: false,
+      checkedAt: '2026-11-06T00:00:00Z',
+      requestedAt: null,
+      errorCode: null,
+    },
+    provider: { key: 'cloudflare', apexCname: 'yes' as const, verified: true, proxyWarning: true },
+    expectedRecords: [{
+      key: 'site.apex.a', service: 'site' as const, type: 'A', name: '@', fqdn: 'acme.com.',
+      value: '198.51.100.10', status: 'ready' as const, ttl: 3600, required: true, notes: [],
+    }],
+    revision: 'revision-1',
+  };
+
   const mockConnectionProfile = {
     hostUuid: 'hwh-1',
     domain: 'acme.com',
@@ -129,7 +151,10 @@ describe('WebhostPageComponent', () => {
       if (path.includes('customer-portal/webhost/hosts/') && path.includes('/databases')) {
         return Promise.resolve({ data: mockDatabaseData });
       }
-      if (path.includes('customer-portal/webhost/hosts/') && path.includes('/dns')) {
+      if (path.includes('customer-portal/webhost/hosts/') && path.endsWith('/dns-setup')) {
+        return Promise.resolve({ data: mockDnsSetup });
+      }
+      if (path.includes('customer-portal/webhost/hosts/') && path.endsWith('/dns')) {
         return Promise.resolve({ data: { items: [mockDnsRecord] } });
       }
       if (path.includes('customer-portal/webhost/hosts')) {
@@ -172,6 +197,7 @@ describe('WebhostPageComponent', () => {
     expect(comp.emails().length).toBe(1);
     expect(comp.databases()?.databases.length).toBe(1);
     expect(comp.dnsRecords().length).toBe(1);
+    expect(comp.dnsSetup()?.mode).toBe('M1');
   });
 
   it('sends only the mailbox local part and renders the full address', async () => {
@@ -191,9 +217,128 @@ describe('WebhostPageComponent', () => {
     await comp.loadHosts();
     await comp.loadConnectionProfile(mockHost);
     expect(comp.connectionProfile()).toEqual(mockConnectionProfile);
-    await comp.selectHost({ ...mockHost, HwhUUID: 'hwh-2', Domain: 'other.example' });
+    const nextHostLoad = comp.selectHost({ ...mockHost, HwhUUID: 'hwh-2', Domain: 'other.example' });
     expect(comp.connectionProfile()).toBeNull();
     expect(comp.profileVisible()).toBe(false);
+    expect(comp.dnsSetup()).toBeNull();
+    await nextHostLoad;
+  });
+
+  it('changes the DNS mode and requests provider detection through the portal API', async () => {
+    const fixture = TestBed.createComponent(WebhostPageComponent);
+    fixture.detectChanges();
+    const comp = fixture.componentInstance;
+    await comp.loadHosts();
+    apiPut.mockResolvedValue({ status: 'success', data: { ...mockDnsSetup, mode: 'M3', partialScope: 'site' } });
+
+    await comp.setDnsMode(mockHost, 'M3', 'site');
+    expect(apiPut).toHaveBeenCalledWith(
+      'customer-portal/webhost/hosts/hwh-1/dns-mode',
+      { mode: 'M3', partialScope: 'site' },
+    );
+    await comp.requestDnsDetection(mockHost);
+    expect(apiPost).toHaveBeenCalledWith('customer-portal/webhost/hosts/hwh-1/dns-detection');
+  });
+
+  it('copies deterministic expected DNS rows and exposes provider guide selection', async () => {
+    const fixture = TestBed.createComponent(WebhostPageComponent);
+    fixture.detectChanges();
+    const comp = fixture.componentInstance;
+    await comp.loadHosts();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    try {
+      expect(comp.guideProviderKey(mockDnsSetup as any)).toBe('cloudflare');
+      await comp.copyExpectedDns(mockDnsSetup.expectedRecords);
+      expect(writeText).toHaveBeenCalledWith('A\tacme.com.\t198.51.100.10');
+    } finally {
+      if (originalClipboard) {
+        Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      } else {
+        Reflect.deleteProperty(navigator, 'clipboard');
+      }
+    }
+  });
+
+  it('copies every DNS cell and renders a translated pending value', async () => {
+    const fixture = TestBed.createComponent(WebhostPageComponent);
+    fixture.detectChanges();
+    const comp = fixture.componentInstance;
+    await comp.loadHosts();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+    const pendingRecord = {
+      ...mockDnsSetup.expectedRecords[0],
+      value: null,
+      status: 'pending_value' as const,
+      priority: 10,
+    };
+    comp.dnsSetup.set({ ...mockDnsSetup, expectedRecords: [pendingRecord] } as any);
+    comp.selectedTabIndex.set(4);
+    fixture.detectChanges();
+
+    try {
+      expect(fixture.nativeElement.textContent).toContain(en['webhost.dnsSetup.pendingValue']);
+      const labels = Array.from(fixture.nativeElement.querySelectorAll('button[aria-label]'))
+        .map((button: any) => button.getAttribute('aria-label'));
+      expect(labels).toEqual(expect.arrayContaining([
+        en['webhost.dnsSetup.copyName'],
+        en['webhost.dnsSetup.copyFqdn'],
+        en['webhost.dnsSetup.copyType'],
+        en['webhost.dnsSetup.copyValue'],
+        en['webhost.dnsSetup.copyTtl'],
+        en['webhost.dnsSetup.copyPriority'],
+      ]));
+
+      await comp.copyDnsCell('acme.com.');
+      await comp.copyDnsCell('A');
+      await comp.copyDnsCell(3600);
+      expect(writeText).toHaveBeenCalledWith('acme.com.');
+      expect(writeText).toHaveBeenCalledWith('A');
+      expect(writeText).toHaveBeenCalledWith('3600');
+      expect(comp.dnsRecordValue(pendingRecord)).toBe(en['webhost.dnsSetup.pendingValue']);
+    } finally {
+      if (originalClipboard) {
+        Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      } else {
+        Reflect.deleteProperty(navigator, 'clipboard');
+      }
+    }
+  });
+
+  it('filters unavailable M2 and falls back to the generic guide for an unknown provider', async () => {
+    const fixture = TestBed.createComponent(WebhostPageComponent);
+    fixture.detectChanges();
+    const comp = fixture.componentInstance;
+    await comp.loadHosts();
+    const setup = { ...mockDnsSetup, modesAvailable: ['M1', 'M3'] as const, provider: { ...mockDnsSetup.provider, key: 'unknown-provider' } };
+
+    expect(comp.availableDnsModes(setup as any)).toEqual(['M1', 'M3']);
+    expect(comp.guideProviderKey(setup as any)).toBe('generic');
+  });
+
+  it('shows friendly messages for unavailable DNS mode and rate-limited detection', async () => {
+    const fixture = TestBed.createComponent(WebhostPageComponent);
+    fixture.detectChanges();
+    const comp = fixture.componentInstance;
+    await comp.loadHosts();
+
+    apiPut.mockRejectedValueOnce(new ApiError('DNS mode unavailable', 409, 'DNS_MODE_UNAVAILABLE'));
+    await comp.setDnsMode(mockHost, 'M2');
+    expect(comp.actionMessage()).toBe(en['webhost.dnsSetup.modeUnavailable']);
+
+    apiPost.mockRejectedValueOnce(new ApiError('Too soon', 429, 'DNS_DETECTION_RATE_LIMITED'));
+    await comp.requestDnsDetection(mockHost);
+    expect(comp.actionMessage()).toBe(en['webhost.dnsSetup.rateLimited']);
   });
 
   it('renders the configure tab with translated null-host placeholder, guides, Gmail notice, and copy values', async () => {

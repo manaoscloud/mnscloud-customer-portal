@@ -6,7 +6,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
 import { MatTabsModule } from '@angular/material/tabs';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
-import { ApiService } from '../../services/api.service';
+import { ApiError, ApiService } from '../../services/api.service';
 import type { ApiEnvelope } from '../../models/session.model';
 
 export type WebhostFailureReason =
@@ -123,6 +123,40 @@ export type WebhostConnectionProfile = {
   site: { domain: string; temporaryUrl: string | null };
   files: { protocol: string | null; host: string | null; port: number | null; available: boolean };
   limits: { mailboxQuotaMb: number | null; maxMailboxes: number | null };
+};
+
+type DnsMode = 'M1' | 'M2' | 'M3';
+type DnsPartialScope = 'site' | 'email';
+type ExpectedDnsRecord = {
+  key: string;
+  service: 'site' | 'email' | 'delegation';
+  type: string;
+  name: string;
+  fqdn: string;
+  value: string | null;
+  status: 'ready' | 'pending_value';
+  ttl: number;
+  priority?: number;
+  required: boolean;
+  notes: string[];
+};
+type DnsSetup = {
+  mode: DnsMode;
+  partialScope: DnsPartialScope | null;
+  modesAvailable: DnsMode[];
+  detection: {
+    status: 'pending' | 'detected' | 'unknown' | 'failed';
+    providerKey: string | null;
+    nameservers: string[];
+    soaMname: string | null;
+    domainConnect: boolean;
+    checkedAt: string | null;
+    requestedAt: string | null;
+    errorCode: string | null;
+  } | null;
+  provider: { key: string; apexCname: 'yes' | 'no' | 'unverified'; verified: boolean; proxyWarning: boolean } | null;
+  expectedRecords: ExpectedDnsRecord[];
+  revision: string;
 };
 
 type HostsResponse = {
@@ -647,6 +681,82 @@ const REFRESH_MAX_ROUNDS = 36;
               @if (current.CanDns) {
                 <mat-tab [label]="'webhost.tab.dns' | transloco">
                   <div class="tab-content">
+                    @if (dnsSetupLoading()) {
+                      <p role="status">{{ 'webhost.dnsSetup.loading' | transloco }}</p>
+                    } @else if (dnsSetup(); as setup) {
+                      <div class="card dns-setup">
+                        <div class="section-header">
+                          <h3>{{ 'webhost.dnsSetup.title' | transloco }}</h3>
+                          <button mat-stroked-button (click)="requestDnsDetection(current)" [disabled]="dnsDetectionLoading()">
+                            <mat-icon>sync</mat-icon> {{ 'webhost.dnsSetup.verify' | transloco }}
+                          </button>
+                        </div>
+                        <div class="form-row">
+                          <div class="form-group">
+                            <label for="dns-mode">{{ 'webhost.dnsSetup.mode' | transloco }}</label>
+                            <select id="dns-mode" [ngModel]="setup.mode" (ngModelChange)="setDnsMode(current, $event, $event === 'M3' ? (setup.partialScope ?? 'site') : null)">
+                              @for (mode of availableDnsModes(setup); track mode) {
+                                <option [value]="mode">{{ ('webhost.dnsSetup.modes.' + mode) | transloco }}</option>
+                              }
+                            </select>
+                          </div>
+                          @if (setup.mode === 'M3') {
+                            <div class="form-group">
+                              <label for="dns-scope">{{ 'webhost.dnsSetup.scope' | transloco }}</label>
+                              <select id="dns-scope" [ngModel]="setup.partialScope" (ngModelChange)="setDnsMode(current, 'M3', $event)">
+                                <option value="site">{{ 'webhost.dnsSetup.scopeSite' | transloco }}</option>
+                                <option value="email">{{ 'webhost.dnsSetup.scopeEmail' | transloco }}</option>
+                              </select>
+                            </div>
+                          }
+                        </div>
+                        @if (setup.detection; as detection) {
+                          <div class="dns-detection">
+                            <strong>{{ 'webhost.dnsSetup.detection' | transloco }}:</strong>
+                            {{ ('webhost.dnsSetup.status.' + detection.status) | transloco }}
+                            @if (setup.provider?.key; as providerKey) {
+                              <span> · {{ ('webhost.dnsGuides.' + providerKey + '.title') | transloco }}</span>
+                            }
+                            @if (detection.nameservers.length) {
+                              <small>{{ detection.nameservers.join(', ') }}</small>
+                            }
+                          </div>
+                        }
+                      </div>
+
+                      <div class="card dns-expected">
+                        <div class="section-header">
+                          <h3>{{ 'webhost.dnsSetup.expectedTitle' | transloco }}</h3>
+                          <button mat-stroked-button (click)="copyExpectedDns(setup.expectedRecords)">{{ 'webhost.dnsSetup.copyAll' | transloco }}</button>
+                        </div>
+                        <div class="dns-table" role="table">
+                          @for (record of setup.expectedRecords; track record.key) {
+                            <div class="dns-table-row" role="row">
+                              <span class="dns-cell"><strong>{{ record.name }}</strong><button mat-icon-button (click)="copyDnsCell(record.name)" [attr.aria-label]="'webhost.dnsSetup.copyName' | transloco" [title]="'webhost.dnsSetup.copyName' | transloco"><mat-icon>content_copy</mat-icon></button></span>
+                              <span class="dns-cell"><small>{{ record.fqdn }}</small><button mat-icon-button (click)="copyDnsCell(record.fqdn)" [attr.aria-label]="'webhost.dnsSetup.copyFqdn' | transloco" [title]="'webhost.dnsSetup.copyFqdn' | transloco"><mat-icon>content_copy</mat-icon></button></span>
+                              <span class="dns-cell"><strong>{{ record.type }}</strong><button mat-icon-button (click)="copyDnsCell(record.type)" [attr.aria-label]="'webhost.dnsSetup.copyType' | transloco" [title]="'webhost.dnsSetup.copyType' | transloco"><mat-icon>content_copy</mat-icon></button></span>
+                              <span class="dns-cell"><span>{{ dnsRecordValue(record) }}</span><button mat-icon-button (click)="copyDnsCell(record.value)" [disabled]="!record.value" [attr.aria-label]="'webhost.dnsSetup.copyValue' | transloco" [title]="'webhost.dnsSetup.copyValue' | transloco"><mat-icon>content_copy</mat-icon></button></span>
+                              <span class="dns-cell"><span>{{ record.ttl }}</span><button mat-icon-button (click)="copyDnsCell(record.ttl)" [attr.aria-label]="'webhost.dnsSetup.copyTtl' | transloco" [title]="'webhost.dnsSetup.copyTtl' | transloco"><mat-icon>content_copy</mat-icon></button></span>
+                              @if (record.priority !== undefined) { <span class="dns-cell"><span>{{ record.priority }}</span><button mat-icon-button (click)="copyDnsCell(record.priority)" [attr.aria-label]="'webhost.dnsSetup.copyPriority' | transloco" [title]="'webhost.dnsSetup.copyPriority' | transloco"><mat-icon>content_copy</mat-icon></button></span> }
+                            </div>
+                            @for (note of record.notes; track note) {
+                              <small class="dns-note">{{ ('webhost.dnsSetup.notes.' + note) | transloco }}</small>
+                            }
+                          }
+                        </div>
+                      </div>
+
+                      <div class="guides dns-guide">
+                        <h3>{{ 'webhost.dnsSetup.guide' | transloco }}</h3>
+                        <div class="card guide">
+                          <h4>{{ ('webhost.dnsGuides.' + guideProviderKey(setup) + '.title') | transloco }}</h4>
+                          <p><strong>{{ 'webhost.dnsSetup.where' | transloco }}:</strong> {{ ('webhost.dnsGuides.' + guideProviderKey(setup) + '.where') | transloco }}</p>
+                          <ol><li>{{ ('webhost.dnsGuides.' + guideProviderKey(setup) + '.steps.0') | transloco }}</li><li>{{ ('webhost.dnsGuides.' + guideProviderKey(setup) + '.steps.1') | transloco }}</li></ol>
+                          <p><strong>{{ 'webhost.dnsSetup.cautions' | transloco }}:</strong> {{ ('webhost.dnsGuides.' + guideProviderKey(setup) + '.cautions.0') | transloco }}</p>
+                          @if (setup.provider && !setup.provider.verified) { <p class="dns-warning">{{ 'webhost.dnsSetup.unverified' | transloco }}</p> }
+                        </div>
+                      </div>
+                    }
                     <div class="tab-actions-bar">
                       <button mat-flat-button color="primary" (click)="toggleCreateDns()">
                         <mat-icon>add</mat-icon> {{ 'webhost.dns.createBtn' | transloco }}
@@ -945,6 +1055,18 @@ const REFRESH_MAX_ROUNDS = 36;
     .guide { padding: 12px 16px; margin-bottom: 8px; }
     .guide summary { cursor: pointer; font-weight: 600; }
     .guide p { margin: 12px 0 0; color: var(--mat-sys-on-surface-variant, #666); }
+    .dns-setup, .dns-expected { padding: 16px; margin-bottom: 16px; }
+    .dns-setup h3, .dns-expected h3, .dns-guide h3 { margin: 0; }
+    .dns-detection { padding: 12px; border-top: 1px solid var(--mat-sys-outline-variant, #eee); }
+    .dns-detection small { display: block; margin-top: 6px; overflow-wrap: anywhere; color: var(--mat-sys-on-surface-variant, #666); }
+    .dns-table { display: flex; flex-direction: column; gap: 8px; }
+    .dns-table-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); align-items: center; gap: 8px; padding: 8px; border-bottom: 1px solid var(--mat-sys-outline-variant, #eee); }
+    .dns-cell { display: flex; align-items: center; gap: 4px; min-width: 0; }
+    .dns-cell > span, .dns-cell > small, .dns-cell > strong { overflow-wrap: anywhere; }
+    .dns-table-row small { color: var(--mat-sys-on-surface-variant, #666); overflow-wrap: anywhere; }
+    .dns-note { display: block; margin: 0 8px 4px; color: var(--mat-sys-on-surface-variant, #666); }
+    .dns-warning { color: #8d6e00; }
+    .dns-guide { margin-bottom: 16px; }
   `],
 })
 export class WebhostPageComponent {
@@ -961,6 +1083,9 @@ export class WebhostPageComponent {
   readonly emails = signal<WebhostEmail[]>([]);
   readonly databases = signal<WebhostDatabaseData | null>(null);
   readonly dnsRecords = signal<WebhostDnsRecord[]>([]);
+  readonly dnsSetup = signal<DnsSetup | null>(null);
+  readonly dnsSetupLoading = signal(false);
+  readonly dnsDetectionLoading = signal(false);
   readonly connectionProfile = signal<WebhostConnectionProfile | null>(null);
   readonly profileVisible = signal(false);
   readonly profileLoading = signal(false);
@@ -1089,6 +1214,7 @@ export class WebhostPageComponent {
       this.connectionProfile.set(null);
       this.profileVisible.set(false);
       this.profileError.set(false);
+      this.dnsSetup.set(null);
     }
     return this.loadHostDetails(host);
   }
@@ -1122,17 +1248,26 @@ export class WebhostPageComponent {
       }
 
       if (host.CanDns) {
+        if (current()) this.dnsSetupLoading.set(true);
         const res = await this.api.get<ApiEnvelope<DnsResponse>>(
           `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/dns`,
         );
         if (current()) this.dnsRecords.set(res.data?.items ?? []);
+        const setup = await this.api.get<ApiEnvelope<DnsSetup>>(
+          `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/dns-setup`,
+        );
+        if (current() && setup.data?.mode && Array.isArray(setup.data.expectedRecords)) this.dnsSetup.set(setup.data);
+        if (current()) this.dnsSetupLoading.set(false);
       } else {
         this.dnsRecords.set([]);
+        this.dnsSetup.set(null);
+        this.dnsSetupLoading.set(false);
       }
     } catch {
       // Sub-resource failure does not fail the whole page
     } finally {
       if (current()) {
+        this.dnsSetupLoading.set(false);
         this.loadingSub.set(false);
         this.scheduleRefresh(host);
       }
@@ -1193,6 +1328,70 @@ export class WebhostPageComponent {
     if (index === 1 && this.connectionProfile()?.hostUuid !== host.HwhUUID) {
       void this.loadConnectionProfile(host);
     }
+  }
+
+  guideProviderKey(setup: DnsSetup): string {
+    const key = setup.provider?.key ?? setup.detection?.providerKey;
+    const supportedProviders = new Set([
+      'registrobr', 'cloudflare', 'godaddy', 'hostinger', 'hostgator', 'locaweb',
+      'kinghost', 'namecheap', 'squarespace', 'route53',
+    ]);
+    return key && supportedProviders.has(key) ? key : 'generic';
+  }
+
+  availableDnsModes(setup: DnsSetup): DnsMode[] {
+    return (['M1', 'M2', 'M3'] as DnsMode[]).filter((mode) => setup.modesAvailable.includes(mode));
+  }
+
+  dnsRecordValue(record: ExpectedDnsRecord): string {
+    return record.value ?? this.t('webhost.dnsSetup.pendingValue');
+  }
+
+  async setDnsMode(host: WebhostHost, mode: DnsMode, partialScope: DnsPartialScope | null = null): Promise<void> {
+    if (!['M1', 'M2', 'M3'].includes(mode) || (mode === 'M3' && !partialScope)) return;
+    const current = this.dnsSetup();
+    if (current?.mode === mode && current.partialScope === partialScope) return;
+    try {
+      const response = await this.api.put<ApiEnvelope<DnsSetup>>(
+        `customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/dns-mode`,
+        { mode, ...(mode === 'M3' ? { partialScope } : {}) },
+      );
+      if (response.data) this.dnsSetup.set(response.data);
+    } catch (error) {
+      this.actionStatus.set('error');
+      this.actionMessage.set(error instanceof ApiError && error.status === 409
+        ? this.t('webhost.dnsSetup.modeUnavailable')
+        : this.t('webhost.msg.dnsSetupFailed'));
+    }
+  }
+
+  async requestDnsDetection(host: WebhostHost): Promise<void> {
+    this.dnsDetectionLoading.set(true);
+    try {
+      await this.api.post(`customer-portal/webhost/hosts/${encodeURIComponent(host.HwhUUID)}/dns-detection`);
+      this.actionStatus.set('success');
+      this.actionMessage.set(this.t('webhost.dnsSetup.detectionRequested'));
+      await this.loadHostDetails(host);
+    } catch (error) {
+      this.actionStatus.set('error');
+      this.actionMessage.set(error instanceof ApiError && error.status === 429
+        ? this.t('webhost.dnsSetup.rateLimited')
+        : this.t('webhost.dnsSetup.detectionFailed'));
+    } finally {
+      this.dnsDetectionLoading.set(false);
+    }
+  }
+
+  async copyExpectedDns(records: ExpectedDnsRecord[]): Promise<void> {
+    const text = records
+      .map((record) => `${record.type}\t${record.fqdn}\t${record.value ?? ''}${record.priority !== undefined ? `\t${record.priority}` : ''}`)
+      .join('\n');
+    await this.copyValue(text);
+  }
+
+  async copyDnsCell(value: string | number | null | undefined): Promise<void> {
+    if (value === null || value === undefined || value === '') return;
+    await this.copyValue(String(value));
   }
 
   async loadConnectionProfile(host: WebhostHost, mailbox?: string): Promise<void> {
