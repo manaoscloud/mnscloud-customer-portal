@@ -92,6 +92,28 @@ describe('WebhostPageComponent', () => {
     CreatedAt: '2026-11-06T00:00:00Z',
   };
 
+  const mockDnsSetup = {
+    mode: 'M1' as const,
+    partialScope: null,
+    modesAvailable: ['M1', 'M2', 'M3'] as const,
+    detection: {
+      status: 'detected' as const,
+      providerKey: 'cloudflare',
+      nameservers: ['ns.example.net'],
+      soaMname: 'ns.example.net',
+      domainConnect: false,
+      checkedAt: '2026-11-06T00:00:00Z',
+      requestedAt: null,
+      errorCode: null,
+    },
+    provider: { key: 'cloudflare', apexCname: 'yes' as const, verified: true, proxyWarning: true },
+    expectedRecords: [{
+      key: 'site.apex.a', service: 'site' as const, type: 'A', name: '@', fqdn: 'acme.com.',
+      value: '198.51.100.10', status: 'ready' as const, ttl: 3600, required: true, notes: [],
+    }],
+    revision: 'revision-1',
+  };
+
   const mockConnectionProfile = {
     hostUuid: 'hwh-1',
     domain: 'acme.com',
@@ -129,7 +151,10 @@ describe('WebhostPageComponent', () => {
       if (path.includes('customer-portal/webhost/hosts/') && path.includes('/databases')) {
         return Promise.resolve({ data: mockDatabaseData });
       }
-      if (path.includes('customer-portal/webhost/hosts/') && path.includes('/dns')) {
+      if (path.includes('customer-portal/webhost/hosts/') && path.endsWith('/dns-setup')) {
+        return Promise.resolve({ data: mockDnsSetup });
+      }
+      if (path.includes('customer-portal/webhost/hosts/') && path.endsWith('/dns')) {
         return Promise.resolve({ data: { items: [mockDnsRecord] } });
       }
       if (path.includes('customer-portal/webhost/hosts')) {
@@ -172,6 +197,7 @@ describe('WebhostPageComponent', () => {
     expect(comp.emails().length).toBe(1);
     expect(comp.databases()?.databases.length).toBe(1);
     expect(comp.dnsRecords().length).toBe(1);
+    expect(comp.dnsSetup()?.mode).toBe('M1');
   });
 
   it('sends only the mailbox local part and renders the full address', async () => {
@@ -191,9 +217,40 @@ describe('WebhostPageComponent', () => {
     await comp.loadHosts();
     await comp.loadConnectionProfile(mockHost);
     expect(comp.connectionProfile()).toEqual(mockConnectionProfile);
-    await comp.selectHost({ ...mockHost, HwhUUID: 'hwh-2', Domain: 'other.example' });
+    const nextHostLoad = comp.selectHost({ ...mockHost, HwhUUID: 'hwh-2', Domain: 'other.example' });
     expect(comp.connectionProfile()).toBeNull();
     expect(comp.profileVisible()).toBe(false);
+    expect(comp.dnsSetup()).toBeNull();
+    await nextHostLoad;
+  });
+
+  it('changes the DNS mode and requests provider detection through the portal API', async () => {
+    const fixture = TestBed.createComponent(WebhostPageComponent);
+    fixture.detectChanges();
+    const comp = fixture.componentInstance;
+    await comp.loadHosts();
+    apiPut.mockResolvedValue({ status: 'success', data: { ...mockDnsSetup, mode: 'M3', partialScope: 'site' } });
+
+    await comp.setDnsMode(mockHost, 'M3', 'site');
+    expect(apiPut).toHaveBeenCalledWith(
+      'customer-portal/webhost/hosts/hwh-1/dns-mode',
+      { mode: 'M3', partialScope: 'site' },
+    );
+    await comp.requestDnsDetection(mockHost);
+    expect(apiPost).toHaveBeenCalledWith('customer-portal/webhost/hosts/hwh-1/dns-detection');
+  });
+
+  it('copies deterministic expected DNS rows and exposes provider guide selection', async () => {
+    const fixture = TestBed.createComponent(WebhostPageComponent);
+    fixture.detectChanges();
+    const comp = fixture.componentInstance;
+    await comp.loadHosts();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    expect(comp.guideProviderKey(mockDnsSetup as any)).toBe('cloudflare');
+    await comp.copyExpectedDns(mockDnsSetup.expectedRecords);
+    expect(writeText).toHaveBeenCalledWith('A\tacme.com.\t198.51.100.10');
   });
 
   it('renders the configure tab with translated null-host placeholder, guides, Gmail notice, and copy values', async () => {
