@@ -4,15 +4,22 @@ import type { ApiEnvelope } from '../../models/session.model';
 import type { CustomerPortalIspSubscription } from '../internet/internet.model';
 import {
   type CreateSupportTicketPayload,
-  type SupportTicketDetail,
+  type RemoveFollowerResult,
+  type SupportTicketAttachment,
   type SupportTicketConversationMessagePage,
+  type SupportTicketDetail,
   type SupportTicketFilterStatus,
+  type SupportTicketFollowerCandidate,
   type SupportTicketListPage,
+  type SupportTicketScope,
   type SupportTicketType,
+  normalizeTicketAttachment,
+  normalizeTicketConversationMessage,
   normalizeTicketDetail,
+  normalizeTicketFollowerCandidate,
   normalizeTicketSummary,
   normalizeTicketType,
-  normalizeTicketConversationMessage,
+  toBoolean,
 } from './support.model';
 
 @Injectable({ providedIn: 'root' })
@@ -20,9 +27,9 @@ export class SupportService {
   private readonly api = inject(ApiService);
 
   async listTicketTypes(): Promise<SupportTicketType[]> {
-    const response = await this.api.get<ApiEnvelope<Record<string, unknown>[] | { items?: Record<string, unknown>[] }>>(
-      'customer-portal/support/ticket-types',
-    );
+    const response = await this.api.get<
+      ApiEnvelope<Record<string, unknown>[] | { items?: Record<string, unknown>[] }>
+    >('customer-portal/support/ticket-types');
     const raw = Array.isArray(response.data) ? response.data : (response.data?.items ?? []);
     return raw.map(normalizeTicketType);
   }
@@ -31,6 +38,7 @@ export class SupportService {
     status?: SupportTicketFilterStatus,
     limit = 20,
     offset = 0,
+    scope?: SupportTicketScope,
   ): Promise<SupportTicketListPage> {
     const params = new URLSearchParams({
       limit: String(limit),
@@ -39,8 +47,18 @@ export class SupportService {
     if (status) {
       params.set('status', status);
     }
+    if (scope) {
+      params.set('scope', scope);
+    }
     const response = await this.api.get<
-      ApiEnvelope<{ items?: Record<string, unknown>[]; total?: number; limit?: number; offset?: number }>
+      ApiEnvelope<{
+        items?: Record<string, unknown>[];
+        total?: number;
+        limit?: number;
+        offset?: number;
+        scope?: string;
+        canListAll?: unknown;
+      }>
     >(`customer-portal/support/tickets?${params.toString()}`);
     const data = response.data ?? {};
     const items = Array.isArray(data.items) ? data.items.map(normalizeTicketSummary) : [];
@@ -49,6 +67,8 @@ export class SupportService {
       total: Number(data.total ?? items.length),
       limit: Number(data.limit ?? limit),
       offset: Number(data.offset ?? offset),
+      scope: data.scope === 'company' ? 'company' : 'mine',
+      canListAll: toBoolean(data.canListAll),
     };
   }
 
@@ -111,6 +131,55 @@ export class SupportService {
       {},
     );
     return normalizeTicketDetail(response.data ?? {});
+  }
+
+  async listFollowerCandidates(uuid: string): Promise<SupportTicketFollowerCandidate[]> {
+    const response = await this.api.get<ApiEnvelope<{ items?: Record<string, unknown>[] }>>(
+      `customer-portal/support/tickets/${encodeURIComponent(uuid)}/follower-candidates`,
+    );
+    const items = Array.isArray(response.data?.items) ? response.data.items : [];
+    return items.map(normalizeTicketFollowerCandidate);
+  }
+
+  async addFollower(uuid: string, portalUserUUID: string): Promise<SupportTicketDetail> {
+    const response = await this.api.post<ApiEnvelope<Record<string, unknown>>>(
+      `customer-portal/support/tickets/${encodeURIComponent(uuid)}/followers`,
+      { portalUserUUID },
+    );
+    return normalizeTicketDetail(response.data ?? {});
+  }
+
+  async removeFollower(uuid: string, portalUserUUID: string): Promise<RemoveFollowerResult> {
+    const response = await this.api.delete<ApiEnvelope<Record<string, unknown>>>(
+      `customer-portal/support/tickets/${encodeURIComponent(uuid)}/followers/${encodeURIComponent(portalUserUUID)}`,
+    );
+    const data = response.data ?? {};
+    if (toBoolean(data['left'] ?? data['Left'])) {
+      return {
+        left: true,
+        ticketUUID: String(data['ticketUUID'] ?? data['TicketUUID'] ?? uuid),
+      };
+    }
+    return {
+      left: false,
+      detail: normalizeTicketDetail(data),
+    };
+  }
+
+  async uploadAttachment(uuid: string, file: File): Promise<SupportTicketAttachment> {
+    const form = new FormData();
+    form.append('file', file);
+    const response = await this.api.postForm<ApiEnvelope<Record<string, unknown>>>(
+      `customer-portal/support/tickets/${encodeURIComponent(uuid)}/attachments`,
+      form,
+    );
+    return normalizeTicketAttachment(response.data ?? {});
+  }
+
+  async downloadAttachment(uuid: string, attachmentUUID: string): Promise<Blob> {
+    return this.api.getBlob(
+      `customer-portal/support/tickets/${encodeURIComponent(uuid)}/attachments/${encodeURIComponent(attachmentUUID)}`,
+    );
   }
 
   async listInternetSubscriptions(): Promise<CustomerPortalIspSubscription[]> {

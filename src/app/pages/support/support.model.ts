@@ -2,6 +2,8 @@ import { ApiError } from '../../services/api.service';
 
 export type SupportTicketFilterStatus = 'open' | 'resolved' | 'closed';
 
+export type SupportTicketScope = 'mine' | 'company';
+
 export type SupportTicketStatus =
   | 'open'
   | 'in_progress'
@@ -11,6 +13,8 @@ export type SupportTicketStatus =
   | 'canceled';
 
 export type SupportTicketEventAuthorKind = 'agent' | 'requester' | 'system';
+
+export const MAX_SUPPORT_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 export interface SupportTicketType {
   typeUUID: string;
@@ -30,6 +34,30 @@ export interface SupportTicketSummary {
   openedAt: string;
   lastActivityAt: string;
   awaitingCustomer: boolean;
+  priorityName: string | null;
+  priorityColor: string | null;
+  slaResolutionDeadline: string | null;
+  isMine: boolean;
+}
+
+export interface SupportTicketFollower {
+  portalUserUUID: string;
+  name: string;
+}
+
+export interface SupportTicketFollowerCandidate {
+  portalUserUUID: string;
+  name: string;
+  isFollower: boolean;
+}
+
+export interface SupportTicketAttachment {
+  attachmentUUID: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  createdAt: string;
+  byCustomer: boolean;
 }
 
 export interface SupportTicketEvent {
@@ -46,8 +74,19 @@ export interface SupportTicketDetail extends SupportTicketSummary {
   description: string;
   closedAt: string | null;
   canReply: boolean;
+  slaResponseDeadline: string | null;
+  firstResponseAt: string | null;
+  agentName: string | null;
+  teamName: string | null;
+  canManageFollowers: boolean;
+  followers: SupportTicketFollower[];
+  attachments: SupportTicketAttachment[];
   events: SupportTicketEvent[];
 }
+
+export type RemoveFollowerResult =
+  | { left: true; ticketUUID: string }
+  | { left: false; detail: SupportTicketDetail };
 
 export interface SupportTicketConversationMessage {
   conversationUUID: string;
@@ -76,6 +115,8 @@ export interface SupportTicketListPage {
   total: number;
   limit: number;
   offset: number;
+  scope: SupportTicketScope;
+  canListAll: boolean;
 }
 
 export interface CreateSupportTicketPayload {
@@ -93,9 +134,29 @@ export const KNOWN_SUPPORT_PORTAL_ERRORS: ReadonlyMap<string, string> = new Map(
   ['Support ticket is closed', 'support.errors.ticketClosed'],
   ['Support ticket request key conflict', 'support.errors.requestKeyConflict'],
   ['Too many support tickets', 'support.errors.tooManyTickets'],
+  ['Follower already added', 'support.errors.followerAlreadyAdded'],
+  ['Cannot remove ticket owner', 'support.errors.cannotRemoveOwner'],
+  ['Follower not found', 'support.errors.followerNotFound'],
+  ['Attachment limit reached', 'support.errors.attachmentLimitReached'],
+  ['Attachment exceeds maximum size', 'support.errors.attachmentTooLarge'],
+  ['Unsupported attachment type', 'support.errors.attachmentInvalidType'],
 ]);
 
-function toBoolean(value: unknown): boolean {
+const KNOWN_SUPPORT_ERROR_CODES: ReadonlyMap<string, string> = new Map([
+  ['TICKET_CLOSED', 'support.errors.ticketClosed'],
+  ['SUPPORT_TICKET_CLOSED', 'support.errors.ticketClosed'],
+  ['REQUEST_KEY_CONFLICT', 'support.errors.requestKeyConflict'],
+  ['FOLLOWER_ALREADY_EXISTS', 'support.errors.followerAlreadyAdded'],
+  ['FOLLOWER_ALREADY_ADDED', 'support.errors.followerAlreadyAdded'],
+  ['CANNOT_REMOVE_OWNER', 'support.errors.cannotRemoveOwner'],
+  ['OWNER_CANNOT_LEAVE', 'support.errors.cannotRemoveOwner'],
+  ['FOLLOWER_NOT_FOUND', 'support.errors.followerNotFound'],
+  ['ATTACHMENT_LIMIT_REACHED', 'support.errors.attachmentLimitReached'],
+  ['ATTACHMENT_TOO_LARGE', 'support.errors.attachmentTooLarge'],
+  ['UNSUPPORTED_ATTACHMENT_TYPE', 'support.errors.attachmentInvalidType'],
+]);
+
+export function toBoolean(value: unknown): boolean {
   return value === true || value === 1 || value === '1';
 }
 
@@ -152,6 +213,40 @@ export function normalizeTicketSummary(raw: Record<string, unknown>): SupportTic
     openedAt: String(raw['openedAt'] ?? raw['OpenedAt'] ?? ''),
     lastActivityAt: String(raw['lastActivityAt'] ?? raw['LastActivityAt'] ?? ''),
     awaitingCustomer: toBoolean(raw['awaitingCustomer'] ?? raw['AwaitingCustomer']),
+    priorityName: toStringOrNull(raw['priorityName'] ?? raw['PriorityName']),
+    priorityColor: toStringOrNull(raw['priorityColor'] ?? raw['PriorityColor']),
+    slaResolutionDeadline: toStringOrNull(
+      raw['slaResolutionDeadline'] ?? raw['SlaResolutionDeadline'],
+    ),
+    isMine: toBoolean(raw['isMine'] ?? raw['IsMine']),
+  };
+}
+
+export function normalizeTicketFollower(raw: Record<string, unknown>): SupportTicketFollower {
+  return {
+    portalUserUUID: String(raw['portalUserUUID'] ?? raw['PortalUserUUID'] ?? ''),
+    name: String(raw['name'] ?? raw['Name'] ?? ''),
+  };
+}
+
+export function normalizeTicketFollowerCandidate(
+  raw: Record<string, unknown>,
+): SupportTicketFollowerCandidate {
+  return {
+    portalUserUUID: String(raw['portalUserUUID'] ?? raw['PortalUserUUID'] ?? ''),
+    name: String(raw['name'] ?? raw['Name'] ?? ''),
+    isFollower: toBoolean(raw['isFollower'] ?? raw['IsFollower']),
+  };
+}
+
+export function normalizeTicketAttachment(raw: Record<string, unknown>): SupportTicketAttachment {
+  return {
+    attachmentUUID: String(raw['attachmentUUID'] ?? raw['AttachmentUUID'] ?? ''),
+    fileName: String(raw['fileName'] ?? raw['FileName'] ?? ''),
+    contentType: String(raw['contentType'] ?? raw['ContentType'] ?? 'application/octet-stream'),
+    sizeBytes: Number(raw['sizeBytes'] ?? raw['SizeBytes'] ?? 0),
+    createdAt: String(raw['createdAt'] ?? raw['CreatedAt'] ?? ''),
+    byCustomer: toBoolean(raw['byCustomer'] ?? raw['ByCustomer']),
   };
 }
 
@@ -171,11 +266,25 @@ export function normalizeTicketDetail(raw: Record<string, unknown>): SupportTick
   const rawEvents = Array.isArray(raw['events'] ?? raw['Events'])
     ? ((raw['events'] ?? raw['Events']) as Record<string, unknown>[])
     : [];
+  const rawFollowers = Array.isArray(raw['followers'] ?? raw['Followers'])
+    ? ((raw['followers'] ?? raw['Followers']) as Record<string, unknown>[])
+    : [];
+  const rawAttachments = Array.isArray(raw['attachments'] ?? raw['Attachments'])
+    ? ((raw['attachments'] ?? raw['Attachments']) as Record<string, unknown>[])
+    : [];
+
   return {
     ...normalizeTicketSummary(raw),
     description: String(raw['description'] ?? raw['Description'] ?? ''),
     closedAt: toStringOrNull(raw['closedAt'] ?? raw['ClosedAt']),
     canReply: toBoolean(raw['canReply'] ?? raw['CanReply']),
+    slaResponseDeadline: toStringOrNull(raw['slaResponseDeadline'] ?? raw['SlaResponseDeadline']),
+    firstResponseAt: toStringOrNull(raw['firstResponseAt'] ?? raw['FirstResponseAt']),
+    agentName: toStringOrNull(raw['agentName'] ?? raw['AgentName']),
+    teamName: toStringOrNull(raw['teamName'] ?? raw['TeamName']),
+    canManageFollowers: toBoolean(raw['canManageFollowers'] ?? raw['CanManageFollowers']),
+    followers: rawFollowers.map(normalizeTicketFollower),
+    attachments: rawAttachments.map(normalizeTicketAttachment),
     events: rawEvents.map(normalizeTicketEvent),
   };
 }
@@ -230,6 +339,12 @@ export function isPermissionDeniedError(error: unknown): boolean {
 }
 
 export function mapSupportPortalErrorKey(error: unknown, fallbackKey: string): string {
+  if (error instanceof ApiError && error.code) {
+    const mappedByCode = KNOWN_SUPPORT_ERROR_CODES.get(error.code.trim().toUpperCase());
+    if (mappedByCode) {
+      return mappedByCode;
+    }
+  }
   const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   const trimmed = message.trim();
   if (trimmed) {
@@ -241,10 +356,30 @@ export function mapSupportPortalErrorKey(error: unknown, fallbackKey: string): s
   if (error instanceof ApiError) {
     if (error.status === 403) return 'support.errors.permissionDenied';
     if (error.status === 429) return 'support.errors.tooManyTickets';
+    if (error.status === 413) return 'support.errors.attachmentTooLarge';
+    if (error.status === 415) return 'support.errors.attachmentInvalidType';
     if (error.status === 409) return 'support.errors.conflict';
     if (error.status === 404) return 'support.errors.ticketNotFound';
   }
   return fallbackKey;
+}
+
+export function isAllowedAttachmentFile(file: Pick<File, 'name' | 'type' | 'size'>): boolean {
+  if (file.size <= 0 || file.size > MAX_SUPPORT_ATTACHMENT_BYTES) {
+    return false;
+  }
+  const mime = (file.type ?? '').toLowerCase();
+  if (mime.startsWith('image/') || mime === 'application/pdf' || mime.startsWith('text/')) {
+    return true;
+  }
+  return /\.(png|jpe?g|gif|webp|bmp|svg|pdf|txt|csv|log|json|xml)$/i.test(file.name);
+}
+
+export function formatAttachmentSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export function generateTicketRequestKey(): string {

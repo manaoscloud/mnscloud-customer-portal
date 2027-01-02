@@ -20,5 +20,18 @@ describe('managed support model', () => {
     expect(sessionState({ SrsState: 'closed' } as ManagedSession)).toBe('closed');
     expect(sessionState({ SrsState: 'weird' } as ManagedSession)).toBe('other');
     expect(riskKey({ SrpRisk: 'x' } as ManagedApproval)).toBe('medium');
+    const closedWithSummary: ManagedSession = {
+      SrsUUID: 's-1',
+      SrsID: 'MS-1',
+      SrsTitle: 'Ajuste de BGP',
+      SrsState: 'closed',
+      SrsDateCreated: '2026-12-14T10:00:00Z',
+      SrsClosedAt: '2026-12-14T11:00:00Z',
+      Devices: ['RTR-01'],
+      AppliedChanges: 1,
+      summary: 'Sessão encerrada sem pendências.',
+    };
+    expect(sessionState(closedWithSummary)).toBe('closed');
+    expect(closedWithSummary.summary).toBe('Sessão encerrada sem pendências.');
   });
 });

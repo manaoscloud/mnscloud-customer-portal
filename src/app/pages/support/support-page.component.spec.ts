@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { MAT_DIALOG_DATA, MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslocoTestingModule } from '@jsverse/transloco';
 import { BehaviorSubject, of } from 'rxjs';
 import en from '../../../../public/i18n/en-US.json';
+import { AuthService } from '../../core/auth/auth.service';
 import { ApiError } from '../../services/api.service';
 import { SupportService } from './support.service';
 import { SupportPageComponent } from './support-page.component';
@@ -25,6 +26,10 @@ const TICKET_SUMMARY: SupportTicketSummary = {
   openedAt: '2026-12-14T10:00:00Z',
   lastActivityAt: '2026-12-14T11:00:00Z',
   awaitingCustomer: true,
+  priorityName: 'Alta',
+  priorityColor: '#d92d20',
+  slaResolutionDeadline: '2026-12-15T10:00:00Z',
+  isMine: true,
 };
 
 const TICKET_DETAIL: SupportTicketDetail = {
@@ -32,6 +37,22 @@ const TICKET_DETAIL: SupportTicketDetail = {
   description: 'Quedas frequentes desde ontem.',
   closedAt: null,
   canReply: true,
+  slaResponseDeadline: '2026-12-14T12:00:00Z',
+  firstResponseAt: null,
+  agentName: null,
+  teamName: 'Suporte N1',
+  canManageFollowers: true,
+  followers: [{ portalUserUUID: 'u-2', name: 'Carlos' }],
+  attachments: [
+    {
+      attachmentUUID: 'att-1',
+      fileName: 'log.txt',
+      contentType: 'text/plain',
+      sizeBytes: 512,
+      createdAt: '2026-12-14T10:30:00Z',
+      byCustomer: true,
+    },
+  ],
   events: [
     {
       eventUUID: 'ev-1',
@@ -66,6 +87,8 @@ describe('SupportPageComponent', () => {
         total: 1,
         limit: 20,
         offset: 0,
+        scope: 'mine',
+        canListAll: false,
       }),
       listTicketTypes: vi.fn().mockResolvedValue([]),
       listInternetSubscriptions: vi.fn().mockResolvedValue([]),
@@ -114,8 +137,32 @@ describe('SupportPageComponent', () => {
     fixture.componentInstance.onTabChange(2);
     await fixture.whenStable();
 
-    expect(supportMock.listTickets).toHaveBeenCalledWith('open', 20, 0);
-    expect(supportMock.listTickets).toHaveBeenCalledWith('closed', 20, 0);
+    expect(supportMock.listTickets).toHaveBeenCalledWith('open', 20, 0, 'mine');
+    expect(supportMock.listTickets).toHaveBeenCalledWith('closed', 20, 0, 'mine');
+  });
+
+  it('shows scope toggle when canListAll is true and reloads with selected scope', async () => {
+    supportMock.listTickets.mockResolvedValueOnce({
+      items: [TICKET_SUMMARY],
+      total: 1,
+      limit: 20,
+      offset: 0,
+      scope: 'mine',
+      canListAll: true,
+    });
+    const fixture = TestBed.createComponent(SupportPageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain(en['support.scope.mine']);
+    expect(text).toContain(en['support.scope.company']);
+    expect(text).toContain('Alta');
+
+    fixture.componentInstance.onScopeChange('company');
+    await fixture.whenStable();
+    expect(supportMock.listTickets).toHaveBeenCalledWith('open', 20, 0, 'company');
   });
 
   it('opens the new ticket dialog when query params have new=1 and subscription', async () => {
@@ -215,6 +262,9 @@ describe('SupportTicketDetailComponent', () => {
     getTicket: ReturnType<typeof vi.fn>;
     replyTicket: ReturnType<typeof vi.fn>;
     closeTicket: ReturnType<typeof vi.fn>;
+    removeFollower: ReturnType<typeof vi.fn>;
+    uploadAttachment: ReturnType<typeof vi.fn>;
+    downloadAttachment: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(() => {
@@ -233,6 +283,12 @@ describe('SupportTicketDetailComponent', () => {
         canReply: false,
         closedAt: '2026-12-14T12:00:00Z',
       }),
+      removeFollower: vi.fn().mockResolvedValue({
+        left: false,
+        detail: { ...TICKET_DETAIL, followers: [] },
+      }),
+      uploadAttachment: vi.fn(),
+      downloadAttachment: vi.fn(),
     };
 
     TestBed.configureTestingModule({
@@ -246,13 +302,14 @@ describe('SupportTicketDetailComponent', () => {
       providers: [
         provideRouter([]),
         { provide: SupportService, useValue: supportMock },
+        { provide: AuthService, useValue: { user: () => ({ uuid: 'u-1' }) } },
         { provide: ActivatedRoute, useValue: { paramMap: paramMap$.asObservable() } },
         { provide: MatSnackBar, useValue: { open: vi.fn() } },
       ],
     });
   });
 
-  it('renders detail, sends reply, and hides reply box after closing', async () => {
+  it('renders detail, priority, agent fallback, followers and attachments', async () => {
     const fixture = TestBed.createComponent(SupportTicketDetailComponent);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -262,6 +319,15 @@ describe('SupportTicketDetailComponent', () => {
     expect(text).toContain('SUP-2026-0001');
     expect(text).toContain('Quedas frequentes desde ontem.');
     expect(text).toContain('Pode reiniciar a ONU?');
+    expect(text).toContain('Alta');
+    expect(text).toContain(en['support.detail.supportTeam']);
+    expect(text).toContain('Suporte N1');
+    expect(text).toContain('Carlos');
+    expect(text).toContain('log.txt');
+
+    await fixture.componentInstance.removeFollower({ portalUserUUID: 'u-2', name: 'Carlos' });
+    expect(supportMock.removeFollower).toHaveBeenCalledWith('t-1', 'u-2');
+    expect(fixture.componentInstance.ticket()?.followers).toEqual([]);
 
     fixture.componentInstance.replyMessage = 'Reiniciei agora';
     await fixture.componentInstance.submitReply();
@@ -275,5 +341,30 @@ describe('SupportTicketDetailComponent', () => {
     expect((fixture.nativeElement as HTMLElement).textContent ?? '').toContain(
       en['support.detail.closedNotice'],
     );
+  });
+
+  it('navigates back to support list when follower leaves a ticket they only followed', async () => {
+    supportMock.getTicket.mockResolvedValueOnce({
+      ...TICKET_DETAIL,
+      isMine: false,
+      canManageFollowers: false,
+      followers: [{ portalUserUUID: 'u-1', name: 'Eu' }],
+    });
+    supportMock.removeFollower.mockResolvedValueOnce({ left: true, ticketUUID: 't-1' });
+    const router = TestBed.inject(Router);
+    const navigateSpy = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+
+    const fixture = TestBed.createComponent(SupportTicketDetailComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect((fixture.nativeElement as HTMLElement).textContent ?? '').toContain(
+      en['support.detail.leaveTicketAction'],
+    );
+
+    await fixture.componentInstance.leaveTicket();
+    expect(supportMock.removeFollower).toHaveBeenCalledWith('t-1', 'u-1');
+    expect(navigateSpy).toHaveBeenCalledWith(['/support']);
   });
 });

@@ -179,6 +179,9 @@ import {
                     'managedSupport.appliedChanges' | transloco: { count: session.AppliedChanges }
                   }}
                 </p>
+                @if (state(session) === 'closed' && session.summary) {
+                  <p class="session-summary">{{ session.summary }}</p>
+                }
               </article>
             }
           </div>

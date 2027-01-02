@@ -21,6 +21,7 @@ export interface ManagedSession {
   SrsClosedAt: string | null;
   Devices: string[] | null;
   AppliedChanges: number;
+  summary?: string | null;
 }
 
 /** A change the support team proposes and that waits for the customer's decision. */

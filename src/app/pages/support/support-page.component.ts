@@ -9,6 +9,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
+import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTabsModule } from '@angular/material/tabs';
@@ -18,6 +19,7 @@ import { SupportService } from './support.service';
 import {
   type SupportTicketDetail,
   type SupportTicketFilterStatus,
+  type SupportTicketScope,
   type SupportTicketSummary,
   isPermissionDeniedError,
   mapSupportPortalErrorKey,
@@ -37,6 +39,7 @@ const PAGE_LIMIT = 20;
   imports: [
     RouterLink,
     MatButtonModule,
+    MatButtonToggleModule,
     MatDialogModule,
     MatIconModule,
     MatTabsModule,
@@ -70,6 +73,17 @@ const PAGE_LIMIT = 20;
       <section class="tickets-section card">
         <div class="tickets-header">
           <h2>{{ 'support.ticketsTitle' | transloco }}</h2>
+          @if (canListAll()) {
+            <mat-button-toggle-group
+              class="scope-toggle"
+              [value]="activeScope()"
+              (change)="onScopeChange($event.value)"
+              [attr.aria-label]="'support.scope.label' | transloco"
+            >
+              <mat-button-toggle value="mine">{{ 'support.scope.mine' | transloco }}</mat-button-toggle>
+              <mat-button-toggle value="company">{{ 'support.scope.company' | transloco }}</mat-button-toggle>
+            </mat-button-toggle-group>
+          }
         </div>
 
         <mat-tab-group
@@ -98,6 +112,15 @@ const PAGE_LIMIT = 20;
                       <span class="badge" [class]="statusBadgeClass(item.status)">
                         {{ statusKey(item.status) | transloco }}
                       </span>
+                      @if (item.priorityName) {
+                        <span
+                          class="priority-chip"
+                          [style.--priority-color]="item.priorityColor || 'var(--muted)'"
+                        >
+                          <span class="priority-dot"></span>
+                          {{ item.priorityName }}
+                        </span>
+                      }
                       @if (item.awaitingCustomer) {
                         <span class="badge warning">{{ 'support.awaitingCustomer' | transloco }}</span>
                       }
@@ -110,9 +133,16 @@ const PAGE_LIMIT = 20;
                     <strong class="ticket-subject">{{ item.subject }}</strong>
                   </div>
                   <div class="ticket-row-meta">
-                    <span class="ticket-activity">
-                      {{ 'support.lastActivity' | transloco }}: {{ formatDateTime(item.lastActivityAt) }}
-                    </span>
+                    <div class="ticket-meta-dates">
+                      @if (item.slaResolutionDeadline) {
+                        <span class="ticket-sla">
+                          {{ 'support.slaDeadline' | transloco }}: {{ formatDateTime(item.slaResolutionDeadline) }}
+                        </span>
+                      }
+                      <span class="ticket-activity">
+                        {{ 'support.lastActivity' | transloco }}: {{ formatDateTime(item.lastActivityAt) }}
+                      </span>
+                    </div>
                     <mat-icon>chevron_right</mat-icon>
                   </div>
                 </a>
@@ -143,8 +173,10 @@ const PAGE_LIMIT = 20;
       }
       .tickets-header {
         display: flex;
+        flex-wrap: wrap;
         justify-content: space-between;
         align-items: center;
+        gap: 12px;
         margin-bottom: 8px;
       }
       .status-text {
@@ -166,7 +198,7 @@ const PAGE_LIMIT = 20;
         gap: 12px;
         padding: 14px 16px;
         border-radius: 10px;
-        border: 1px solid var(--mat-sys-outline-variant, #e0e0e0);
+        border: 1px solid var(--border, var(--mat-sys-outline-variant, #e0e0e0));
         text-decoration: none;
         color: inherit;
       }
@@ -178,6 +210,7 @@ const PAGE_LIMIT = 20;
         flex-direction: column;
         gap: 6px;
         min-width: 0;
+        flex: 1 1 260px;
       }
       .ticket-row-top {
         display: flex;
@@ -190,24 +223,63 @@ const PAGE_LIMIT = 20;
         font-weight: 600;
         font-size: 0.875rem;
       }
+      .priority-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 2px 10px;
+        border-radius: 999px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        border: 1px solid color-mix(in srgb, var(--priority-color) 45%, transparent);
+        background: color-mix(in srgb, var(--priority-color) 12%, transparent);
+      }
+      .priority-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--priority-color);
+      }
       .meta-chip {
         font-size: 0.8rem;
         opacity: 0.8;
       }
       .ticket-subject {
         font-size: 1rem;
+        overflow-wrap: anywhere;
       }
       .ticket-row-meta {
         display: flex;
         align-items: center;
         gap: 8px;
         font-size: 0.85rem;
-        opacity: 0.8;
+        opacity: 0.85;
+      }
+      .ticket-meta-dates {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 2px;
+      }
+      .ticket-sla {
+        font-weight: 500;
       }
       .load-more {
         display: flex;
         justify-content: center;
         margin-top: 16px;
+      }
+      @media (max-width: 640px) {
+        .ticket-row {
+          align-items: flex-start;
+        }
+        .ticket-row-meta {
+          width: 100%;
+          justify-content: space-between;
+        }
+        .ticket-meta-dates {
+          align-items: flex-start;
+        }
       }
     `,
   ],
@@ -221,6 +293,8 @@ export class SupportPageComponent implements OnInit {
   private readonly i18n = inject(PortalI18nService);
 
   readonly activeStatus = signal<SupportTicketFilterStatus>('open');
+  readonly activeScope = signal<SupportTicketScope>('mine');
+  readonly canListAll = signal(false);
   readonly selectedTabIndex = signal(0);
   readonly tickets = signal<SupportTicketSummary[]>([]);
   readonly total = signal(0);
@@ -251,14 +325,30 @@ export class SupportPageComponent implements OnInit {
     void this.loadTickets();
   }
 
+  onScopeChange(scope: SupportTicketScope): void {
+    if (scope !== 'mine' && scope !== 'company') return;
+    if (this.activeScope() === scope) return;
+    this.activeScope.set(scope);
+    void this.loadTickets();
+  }
+
   async loadTickets(): Promise<void> {
     this.loading.set(true);
     this.errorKey.set(null);
     this.permissionDenied.set(false);
     try {
-      const page = await this.support.listTickets(this.activeStatus(), PAGE_LIMIT, 0);
+      const page = await this.support.listTickets(
+        this.activeStatus(),
+        PAGE_LIMIT,
+        0,
+        this.activeScope(),
+      );
       this.tickets.set(page.items);
       this.total.set(page.total);
+      this.canListAll.set(page.canListAll);
+      if (page.scope) {
+        this.activeScope.set(page.scope);
+      }
     } catch (error) {
       if (isPermissionDeniedError(error)) {
         this.permissionDenied.set(true);
@@ -277,6 +367,7 @@ export class SupportPageComponent implements OnInit {
         this.activeStatus(),
         PAGE_LIMIT,
         this.tickets().length,
+        this.activeScope(),
       );
       this.tickets.update((current) => [...current, ...page.items]);
       this.total.set(page.total);
