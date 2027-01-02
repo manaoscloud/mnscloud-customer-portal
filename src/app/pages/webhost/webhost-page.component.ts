@@ -695,7 +695,7 @@ const REFRESH_MAX_ROUNDS = 36;
                           <div class="form-group">
                             <label for="dns-mode">{{ 'webhost.dnsSetup.mode' | transloco }}</label>
                             <select id="dns-mode" [ngModel]="setup.mode" (ngModelChange)="setDnsMode(current, $event, $event === 'M3' ? (setup.partialScope ?? 'site') : null)">
-                              @for (mode of setup.modesAvailable; track mode) {
+                              @for (mode of availableDnsModes(setup); track mode) {
                                 <option [value]="mode">{{ ('webhost.dnsSetup.modes.' + mode) | transloco }}</option>
                               }
                             </select>
@@ -732,10 +732,12 @@ const REFRESH_MAX_ROUNDS = 36;
                         <div class="dns-table" role="table">
                           @for (record of setup.expectedRecords; track record.key) {
                             <div class="dns-table-row" role="row">
-                              <span><strong>{{ record.type }}</strong><small>{{ record.fqdn }}</small></span>
-                              <span>{{ record.value ?? ('webhost.dnsSetup.pendingValue' | transloco) }}</span>
-                              @if (record.priority !== undefined) { <span>{{ record.priority }}</span> }
-                              <button mat-icon-button (click)="copyValue(record.value)" [disabled]="!record.value" [title]="'webhost.connection.copy' | transloco"><mat-icon>content_copy</mat-icon></button>
+                              <span class="dns-cell"><strong>{{ record.name }}</strong><button mat-icon-button (click)="copyDnsCell(record.name)" [attr.aria-label]="'webhost.dnsSetup.copyName' | transloco" [title]="'webhost.dnsSetup.copyName' | transloco"><mat-icon>content_copy</mat-icon></button></span>
+                              <span class="dns-cell"><small>{{ record.fqdn }}</small><button mat-icon-button (click)="copyDnsCell(record.fqdn)" [attr.aria-label]="'webhost.dnsSetup.copyFqdn' | transloco" [title]="'webhost.dnsSetup.copyFqdn' | transloco"><mat-icon>content_copy</mat-icon></button></span>
+                              <span class="dns-cell"><strong>{{ record.type }}</strong><button mat-icon-button (click)="copyDnsCell(record.type)" [attr.aria-label]="'webhost.dnsSetup.copyType' | transloco" [title]="'webhost.dnsSetup.copyType' | transloco"><mat-icon>content_copy</mat-icon></button></span>
+                              <span class="dns-cell"><span>{{ dnsRecordValue(record) }}</span><button mat-icon-button (click)="copyDnsCell(record.value)" [disabled]="!record.value" [attr.aria-label]="'webhost.dnsSetup.copyValue' | transloco" [title]="'webhost.dnsSetup.copyValue' | transloco"><mat-icon>content_copy</mat-icon></button></span>
+                              <span class="dns-cell"><span>{{ record.ttl }}</span><button mat-icon-button (click)="copyDnsCell(record.ttl)" [attr.aria-label]="'webhost.dnsSetup.copyTtl' | transloco" [title]="'webhost.dnsSetup.copyTtl' | transloco"><mat-icon>content_copy</mat-icon></button></span>
+                              @if (record.priority !== undefined) { <span class="dns-cell"><span>{{ record.priority }}</span><button mat-icon-button (click)="copyDnsCell(record.priority)" [attr.aria-label]="'webhost.dnsSetup.copyPriority' | transloco" [title]="'webhost.dnsSetup.copyPriority' | transloco"><mat-icon>content_copy</mat-icon></button></span> }
                             </div>
                             @for (note of record.notes; track note) {
                               <small class="dns-note">{{ ('webhost.dnsSetup.notes.' + note) | transloco }}</small>
@@ -1058,8 +1060,9 @@ const REFRESH_MAX_ROUNDS = 36;
     .dns-detection { padding: 12px; border-top: 1px solid var(--mat-sys-outline-variant, #eee); }
     .dns-detection small { display: block; margin-top: 6px; overflow-wrap: anywhere; color: var(--mat-sys-on-surface-variant, #666); }
     .dns-table { display: flex; flex-direction: column; gap: 8px; }
-    .dns-table-row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(160px, 2fr) auto auto; align-items: center; gap: 8px; padding: 8px; border-bottom: 1px solid var(--mat-sys-outline-variant, #eee); }
-    .dns-table-row span:first-child { display: flex; flex-direction: column; }
+    .dns-table-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); align-items: center; gap: 8px; padding: 8px; border-bottom: 1px solid var(--mat-sys-outline-variant, #eee); }
+    .dns-cell { display: flex; align-items: center; gap: 4px; min-width: 0; }
+    .dns-cell > span, .dns-cell > small, .dns-cell > strong { overflow-wrap: anywhere; }
     .dns-table-row small { color: var(--mat-sys-on-surface-variant, #666); overflow-wrap: anywhere; }
     .dns-note { display: block; margin: 0 8px 4px; color: var(--mat-sys-on-surface-variant, #666); }
     .dns-warning { color: #8d6e00; }
@@ -1329,7 +1332,19 @@ export class WebhostPageComponent {
 
   guideProviderKey(setup: DnsSetup): string {
     const key = setup.provider?.key ?? setup.detection?.providerKey;
-    return key && /^[a-z0-9-]+$/.test(key) ? key : 'generic';
+    const supportedProviders = new Set([
+      'registrobr', 'cloudflare', 'godaddy', 'hostinger', 'hostgator', 'locaweb',
+      'kinghost', 'namecheap', 'squarespace', 'route53',
+    ]);
+    return key && supportedProviders.has(key) ? key : 'generic';
+  }
+
+  availableDnsModes(setup: DnsSetup): DnsMode[] {
+    return (['M1', 'M2', 'M3'] as DnsMode[]).filter((mode) => setup.modesAvailable.includes(mode));
+  }
+
+  dnsRecordValue(record: ExpectedDnsRecord): string {
+    return record.value ?? this.t('webhost.dnsSetup.pendingValue');
   }
 
   async setDnsMode(host: WebhostHost, mode: DnsMode, partialScope: DnsPartialScope | null = null): Promise<void> {
@@ -1372,6 +1387,11 @@ export class WebhostPageComponent {
       .map((record) => `${record.type}\t${record.fqdn}\t${record.value ?? ''}${record.priority !== undefined ? `\t${record.priority}` : ''}`)
       .join('\n');
     await this.copyValue(text);
+  }
+
+  async copyDnsCell(value: string | number | null | undefined): Promise<void> {
+    if (value === null || value === undefined || value === '') return;
+    await this.copyValue(String(value));
   }
 
   async loadConnectionProfile(host: WebhostHost, mailbox?: string): Promise<void> {

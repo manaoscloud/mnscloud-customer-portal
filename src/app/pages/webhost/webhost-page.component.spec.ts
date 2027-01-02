@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { TranslocoTestingModule } from '@jsverse/transloco';
 import en from '../../../../public/i18n/en-US.json';
-import { ApiService } from '../../services/api.service';
+import { ApiError, ApiService } from '../../services/api.service';
 import { WebhostPageComponent } from './webhost-page.component';
 
 describe('WebhostPageComponent', () => {
@@ -251,6 +251,70 @@ describe('WebhostPageComponent', () => {
     expect(comp.guideProviderKey(mockDnsSetup as any)).toBe('cloudflare');
     await comp.copyExpectedDns(mockDnsSetup.expectedRecords);
     expect(writeText).toHaveBeenCalledWith('A\tacme.com.\t198.51.100.10');
+  });
+
+  it('copies every DNS cell and renders a translated pending value', async () => {
+    const fixture = TestBed.createComponent(WebhostPageComponent);
+    fixture.detectChanges();
+    const comp = fixture.componentInstance;
+    await comp.loadHosts();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    const pendingRecord = {
+      ...mockDnsSetup.expectedRecords[0],
+      value: null,
+      status: 'pending_value' as const,
+      priority: 10,
+    };
+    comp.dnsSetup.set({ ...mockDnsSetup, expectedRecords: [pendingRecord] } as any);
+    comp.selectedTabIndex.set(4);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain(en['webhost.dnsSetup.pendingValue']);
+    const labels = Array.from(fixture.nativeElement.querySelectorAll('button[aria-label]'))
+      .map((button: any) => button.getAttribute('aria-label'));
+    expect(labels).toEqual(expect.arrayContaining([
+      en['webhost.dnsSetup.copyName'],
+      en['webhost.dnsSetup.copyFqdn'],
+      en['webhost.dnsSetup.copyType'],
+      en['webhost.dnsSetup.copyValue'],
+      en['webhost.dnsSetup.copyTtl'],
+      en['webhost.dnsSetup.copyPriority'],
+    ]));
+
+    await comp.copyDnsCell('acme.com.');
+    await comp.copyDnsCell('A');
+    await comp.copyDnsCell(3600);
+    expect(writeText).toHaveBeenCalledWith('acme.com.');
+    expect(writeText).toHaveBeenCalledWith('A');
+    expect(writeText).toHaveBeenCalledWith('3600');
+    expect(comp.dnsRecordValue(pendingRecord)).toBe(en['webhost.dnsSetup.pendingValue']);
+  });
+
+  it('filters unavailable M2 and falls back to the generic guide for an unknown provider', async () => {
+    const fixture = TestBed.createComponent(WebhostPageComponent);
+    fixture.detectChanges();
+    const comp = fixture.componentInstance;
+    await comp.loadHosts();
+    const setup = { ...mockDnsSetup, modesAvailable: ['M1', 'M3'] as const, provider: { ...mockDnsSetup.provider, key: 'unknown-provider' } };
+
+    expect(comp.availableDnsModes(setup as any)).toEqual(['M1', 'M3']);
+    expect(comp.guideProviderKey(setup as any)).toBe('generic');
+  });
+
+  it('shows friendly messages for unavailable DNS mode and rate-limited detection', async () => {
+    const fixture = TestBed.createComponent(WebhostPageComponent);
+    fixture.detectChanges();
+    const comp = fixture.componentInstance;
+    await comp.loadHosts();
+
+    apiPut.mockRejectedValueOnce(new ApiError('DNS mode unavailable', 409, 'DNS_MODE_UNAVAILABLE'));
+    await comp.setDnsMode(mockHost, 'M2');
+    expect(comp.actionMessage()).toBe(en['webhost.dnsSetup.modeUnavailable']);
+
+    apiPost.mockRejectedValueOnce(new ApiError('Too soon', 429, 'DNS_DETECTION_RATE_LIMITED'));
+    await comp.requestDnsDetection(mockHost);
+    expect(comp.actionMessage()).toBe(en['webhost.dnsSetup.rateLimited']);
   });
 
   it('renders the configure tab with translated null-host placeholder, guides, Gmail notice, and copy values', async () => {
