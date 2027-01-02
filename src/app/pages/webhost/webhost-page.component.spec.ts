@@ -246,11 +246,23 @@ describe('WebhostPageComponent', () => {
     const comp = fixture.componentInstance;
     await comp.loadHosts();
     const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.assign(navigator, { clipboard: { writeText } });
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
 
-    expect(comp.guideProviderKey(mockDnsSetup as any)).toBe('cloudflare');
-    await comp.copyExpectedDns(mockDnsSetup.expectedRecords);
-    expect(writeText).toHaveBeenCalledWith('A\tacme.com.\t198.51.100.10');
+    try {
+      expect(comp.guideProviderKey(mockDnsSetup as any)).toBe('cloudflare');
+      await comp.copyExpectedDns(mockDnsSetup.expectedRecords);
+      expect(writeText).toHaveBeenCalledWith('A\tacme.com.\t198.51.100.10');
+    } finally {
+      if (originalClipboard) {
+        Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      } else {
+        Reflect.deleteProperty(navigator, 'clipboard');
+      }
+    }
   });
 
   it('copies every DNS cell and renders a translated pending value', async () => {
@@ -259,7 +271,11 @@ describe('WebhostPageComponent', () => {
     const comp = fixture.componentInstance;
     await comp.loadHosts();
     const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.assign(navigator, { clipboard: { writeText } });
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
     const pendingRecord = {
       ...mockDnsSetup.expectedRecords[0],
       value: null,
@@ -270,25 +286,33 @@ describe('WebhostPageComponent', () => {
     comp.selectedTabIndex.set(4);
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.textContent).toContain(en['webhost.dnsSetup.pendingValue']);
-    const labels = Array.from(fixture.nativeElement.querySelectorAll('button[aria-label]'))
-      .map((button: any) => button.getAttribute('aria-label'));
-    expect(labels).toEqual(expect.arrayContaining([
-      en['webhost.dnsSetup.copyName'],
-      en['webhost.dnsSetup.copyFqdn'],
-      en['webhost.dnsSetup.copyType'],
-      en['webhost.dnsSetup.copyValue'],
-      en['webhost.dnsSetup.copyTtl'],
-      en['webhost.dnsSetup.copyPriority'],
-    ]));
+    try {
+      expect(fixture.nativeElement.textContent).toContain(en['webhost.dnsSetup.pendingValue']);
+      const labels = Array.from(fixture.nativeElement.querySelectorAll('button[aria-label]'))
+        .map((button: any) => button.getAttribute('aria-label'));
+      expect(labels).toEqual(expect.arrayContaining([
+        en['webhost.dnsSetup.copyName'],
+        en['webhost.dnsSetup.copyFqdn'],
+        en['webhost.dnsSetup.copyType'],
+        en['webhost.dnsSetup.copyValue'],
+        en['webhost.dnsSetup.copyTtl'],
+        en['webhost.dnsSetup.copyPriority'],
+      ]));
 
-    await comp.copyDnsCell('acme.com.');
-    await comp.copyDnsCell('A');
-    await comp.copyDnsCell(3600);
-    expect(writeText).toHaveBeenCalledWith('acme.com.');
-    expect(writeText).toHaveBeenCalledWith('A');
-    expect(writeText).toHaveBeenCalledWith('3600');
-    expect(comp.dnsRecordValue(pendingRecord)).toBe(en['webhost.dnsSetup.pendingValue']);
+      await comp.copyDnsCell('acme.com.');
+      await comp.copyDnsCell('A');
+      await comp.copyDnsCell(3600);
+      expect(writeText).toHaveBeenCalledWith('acme.com.');
+      expect(writeText).toHaveBeenCalledWith('A');
+      expect(writeText).toHaveBeenCalledWith('3600');
+      expect(comp.dnsRecordValue(pendingRecord)).toBe(en['webhost.dnsSetup.pendingValue']);
+    } finally {
+      if (originalClipboard) {
+        Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      } else {
+        Reflect.deleteProperty(navigator, 'clipboard');
+      }
+    }
   });
 
   it('filters unavailable M2 and falls back to the generic guide for an unknown provider', async () => {
